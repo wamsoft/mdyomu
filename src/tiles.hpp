@@ -79,6 +79,37 @@ public:
         queue_.clear();
     }
 
+    /// 配色（0 = 明るい、1 = セピア、2 = 暗い）。変わったらタイルを捨てる
+    void setTheme(int theme) {
+        std::lock_guard<std::mutex> lk(m_);
+        if (theme == theme_) return;
+        theme_ = theme;
+        ++params_.gen;
+        tiles_.clear();
+        queue_.clear();
+    }
+    int theme() const { return theme_; }
+
+    /// 配色の地の色（ARGB）
+    static uint32_t themeBackground(int theme) { return applyTheme(0xFFFFFFFFu, theme); }
+
+    /// 白地に描いた画素を配色に写す。セピアは紙とインクの色の間に、暗いは明度を反転して（色相はそのまま）落ち着いた色に
+    static uint32_t applyTheme(uint32_t c, int theme) {
+        if (theme == 0) return c;
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        if (theme == 2) {
+            const int sum = std::max({r, g, b}) + std::min({r, g, b});
+            r += 255 - sum;
+            g += 255 - sum;
+            b += 255 - sum;
+        }
+        static const int lo[3][3] = {{0, 0, 0}, {0x2B, 0x22, 0x18}, {0x1E, 0x20, 0x24}};
+        static const int hi[3][3] = {{255, 255, 255}, {0xF5, 0xEC, 0xD7}, {0xD8, 0xDA, 0xDE}};
+        auto map = [&](int v, int ch) { return lo[theme][ch] + (hi[theme][ch] - lo[theme][ch]) * v / 255; };
+        return (c & 0xFF000000u) | (static_cast<uint32_t>(map(r, 0)) << 16) | (static_cast<uint32_t>(map(g, 1)) << 8) |
+               static_cast<uint32_t>(map(b, 2));
+    }
+
     /// 描くのを止めてワーカーが手を離すまで待つ（組み直しの間はフォントを使わせない）。次の setParams で再開する
     void idle() {
         std::unique_lock<std::mutex> lk(m_);
@@ -96,7 +127,7 @@ public:
         FrameStats st;
         std::unique_lock<std::mutex> lk(m_);
         const int width = params_.width;
-        buf.assign(static_cast<size_t>(width) * height, 0xFFFFFFFFu);
+        buf.assign(static_cast<size_t>(width) * height, themeBackground(theme_));
         const int64_t n0 = floorDiv(devTop, kTileH), n1 = floorDiv(devTop + height - 1, kTileH);
         // 見えているタイルを先頭に（近い順）
         for (int64_t n = n1; n >= n0; --n) {
@@ -186,6 +217,7 @@ private:
             const int64_t n = queue_.front();
             queue_.pop_front();
             const Params p = params_;
+            const int theme = theme_;
             if (!p.doc) continue;
             if (clearRenderer_) {
                 renderer.clearCache();
@@ -197,6 +229,9 @@ private:
             t.px.assign(static_cast<size_t>(p.width) * kTileH, 0xFFFFFFFFu);
             typeset::view::renderRows(renderer, p.doc->index, p.scale, p.dx, n * kTileH, t.px.data(), p.width, kTileH, p.width,
                              &t.stats);
+            if (theme != 0) {
+                for (uint32_t& px : t.px) px = applyTheme(px, theme);
+            }
             t.ready = true;
             lk.lock();
             busy_ = false;
@@ -212,6 +247,7 @@ private:
     std::condition_variable cv_;       ///< ワーカーを起こす
     std::condition_variable doneCv_;   ///< タイルが描き上がった
     Params params_;
+    int theme_ = 0;
     std::map<int64_t, Tile> tiles_;    ///< ready でないものは描く列にある
     std::deque<int64_t> queue_;
     bool quit_ = false;

@@ -33,6 +33,28 @@ bool isMarkdownFile(const fs::path& p) {
     return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd";
 }
 
+json Settings::toJson() const {
+    return json{{"lang", lang}, {"theme", theme}, {"font", font}, {"size", size},
+                {"lineHeight", lineHeight}, {"zoom", zoom}, {"sidebar", sidebar}};
+}
+
+void Settings::fromJson(const json& j) {
+    if (!j.is_object()) return;
+    auto pick = [&](const char* key, std::string& v, std::initializer_list<const char*> allowed) {
+        const std::string s = j.value(key, v);
+        for (const char* a : allowed) {
+            if (s == a) v = s;
+        }
+    };
+    pick("lang", lang, {"auto", "ja", "en"});
+    pick("theme", theme, {"light", "sepia", "dark"});
+    pick("font", font, {"auto", "serif", "sans"});
+    size = std::clamp(j.value("size", size), 0.0, 40.0);
+    lineHeight = std::clamp(j.value("lineHeight", lineHeight), 0.0, 4.0);
+    zoom = std::clamp(j.value("zoom", zoom), 0.25f, 8.0f);
+    sidebar = j.value("sidebar", sidebar);
+}
+
 void Library::load(const fs::path& prefDir) {
     if (prefDir.empty()) return;
     prefFile_ = prefDir / "state.json";
@@ -44,6 +66,8 @@ void Library::load(const fs::path& prefDir) {
             if (r.is_string()) recents_.push_back(fs::u8path(r.get<std::string>()));
         }
         tab = j.value("tab", tab);
+        if (j.contains("settings")) settings.fromJson(j["settings"]);
+        loaded = true;
         const std::string folder = j.value("folder", "");
         std::error_code ec;
         if (!folder.empty() && fs::is_directory(fs::u8path(folder), ec)) setFolder(fs::u8path(folder));
@@ -59,6 +83,7 @@ void Library::save() const {
     for (const fs::path& r : recents_) j["recent"].push_back(pathString(r));
     j["folder"] = folder_.empty() ? std::string() : pathString(folder_);
     j["tab"] = tab;
+    j["settings"] = settings.toJson();
     std::ofstream out(prefFile_, std::ios::binary | std::ios::trunc);
     if (out) out << j.dump(2) << "\n";
 }

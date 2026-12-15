@@ -115,6 +115,8 @@ private:
     void runSearch(bool keepCurrent);
     void stepSearch(bool back);
     void copySelection();
+    void applySettings(bool relayoutDoc);          // 設定（文字の大きさ・書体・配色・言語）を組版と表示に移す
+    const char* T(const char* ja, const char* en) const { return lang_ == "en" ? en : ja; }   // UI の言語で選ぶ
 
     // ---- 表示
     void updateSize();
@@ -133,6 +135,9 @@ private:
     bool saveSnapshot(const std::string& path);
 
     AppOptions opt_;
+    md::Value baseOverrides_;          // コマンドラインの上書き（設定はこの上に足す）
+    std::string lang_ = "ja";          // UI の言語（設定の auto を OS の言語で決めたもの）
+    bool settingsOpen_ = false;        // 設定のダイアログを出している（ポインタはすべて UI へ）
     bool debug_ = SDL_getenv("MDYOMU_DEBUG") != nullptr;
     LoadOptions lo_;
     Document doc_;
@@ -304,7 +309,7 @@ void App::poll() {
         if (t != fs::file_time_type{} && t != docMtime_) {
             docMtime_ = t;
             relayout(lo_, 0);
-            notice_ = "更新を読み直しました";
+            notice_ = T("更新を読み直しました", "Reloaded the updated file");
             noticeUntil_ = Clock::now() + std::chrono::seconds(3);
             touch();
         }
@@ -324,6 +329,14 @@ void App::relayout(const LoadOptions& next, int kind) {
         tiles_->idle();   // 組む間はワーカーにフォントを使わせない
         view::ScrollAnchor keep = view::scrollAnchorAt(doc_.view->doc, v_.scrollY);
         const std::u16string keepText = kind == 0 ? anchorText(doc_.view->doc, keep) : std::u16string();
+        // 戻る・進むの位置も控えて、組み直したあとの位置に直す（拡大や窓の幅で履歴が消えないように）
+        auto anchorsOf = [&](const std::vector<double>& ys) {
+            std::vector<view::ScrollAnchor> a;
+            for (double y : ys) a.push_back(view::scrollAnchorAt(doc_.view->doc, y));
+            return a;
+        };
+        const std::vector<view::ScrollAnchor> histAnchors = kind == 0 ? std::vector<view::ScrollAnchor>() : anchorsOf(history_);
+        const std::vector<view::ScrollAnchor> fwdAnchors = kind == 0 ? std::vector<view::ScrollAnchor>() : anchorsOf(forward_);
         const size_t blocksBefore = doc_.blocks;
         const auto t0 = Clock::now();
         if (kind == 0) {
@@ -342,8 +355,14 @@ void App::relayout(const LoadOptions& next, int kind) {
         if (kind == 0) rebaseAnchor(doc_.view->doc, keep, keepText);
         if (const auto y = view::resolveScrollAnchor(doc_.view->doc, keep)) v_.scrollY = *y;
         v_.clamp(doc_);
-        history_.clear();
-        forward_.clear();
+        auto resolveAll = [&](const std::vector<view::ScrollAnchor>& as, std::vector<double>& out) {
+            out.clear();
+            for (const view::ScrollAnchor& a : as) {
+                if (const auto y = view::resolveScrollAnchor(doc_.view->doc, a)) out.push_back(*y);
+            }
+        };
+        resolveAll(histAnchors, history_);   // 読み直し（kind 0）は中身が変わるので消す
+        resolveAll(fwdAnchors, forward_);
         // 位置（ブロック・段落・文字）は幅に依らないので、ブロックの並びが同じなら選択と検索の当たりはそのまま
         if (kind == 0 || doc_.blocks != blocksBefore) {
             marks_.selA.reset();
@@ -525,6 +544,7 @@ Point App::toDoc(float px, float py) const {
 }
 
 bool App::inDocArea(float x, float y) const {
+    if (settingsOpen_) return false;
     return y >= kTopBar && y < winH_ - kBottomBar && x >= (sidebar_ ? kSidebar : 0.0f);
 }
 
@@ -545,14 +565,14 @@ json App::uiState() const {
     if (!notice_.empty() && Clock::now() < noticeUntil_) {
         status = notice_;
     } else if (searching_ || !marks_.query.empty()) {
-        status = "検索: " + text::utf16ToUtf8(marks_.query) + (searching_ ? "▏" : "") + " — " +
-                 (marks_.hits.empty() ? std::string("当たり無し")
+        status = T("検索: ", "Find: ") + text::utf16ToUtf8(marks_.query) + (searching_ ? "▏" : "") + " — " +
+                 (marks_.hits.empty() ? std::string(T("当たり無し", "No matches"))
                                       : std::to_string(marks_.current + 1) + " / " + std::to_string(marks_.hits.size()));
     } else if (!hoverHref_.empty()) {
         status = hoverHref_;
     } else if (lastReflowMs_ >= 0.0) {
         char b[128];
-        std::snprintf(b, sizeof(b), "%s %.0f ms", doc_.interim ? "見えている所を組み直し" : "組版", lastReflowMs_);
+        std::snprintf(b, sizeof(b), "%s %.0f ms", doc_.interim ? T("見えている所を組み直し", "Laid out visible part") : T("組版", "Layout"), lastReflowMs_);
         status = b;
     }
     int progress = 0;
@@ -564,7 +584,7 @@ json App::uiState() const {
                 {"height", winH_},
                 {"top", kTopBar},
                 {"bottom", kBottomBar},
-                {"title", doc_.view ? doc_.fileName() : std::string("（ファイルを開いてください）")},
+                {"title", doc_.view ? doc_.fileName() : std::string(T("（ファイルを開いてください）", "(Open a file)"))},
                 {"zoom", static_cast<int>(std::lround(v_.zoom * 100.0f))},
                 {"reflow", v_.reflow},
                 {"canBack", !history_.empty()},
@@ -578,14 +598,18 @@ json App::uiState() const {
                 {"recent", lib_.recentJson()},
                 {"current", currentHeading()},
                 {"progress", progress},
-                {"status", status}};
+                {"status", status},
+                {"lang", lang_},
+                {"theme", lib_.settings.theme},
+                {"settingsOpen", settingsOpen_},
+                {"settings", lib_.settings.toJson()}};
 }
 
 void App::handleCommand(const json& c) {
     const std::string type = c.value("type", "");
     if (debug_) SDL_Log("mdyomu: command %s", c.dump().c_str());
     if (type == "open") {
-        static const SDL_DialogFileFilter filters[] = {{"Markdown", "md;markdown;txt"}, {"すべて", "*"}};
+        static const SDL_DialogFileFilter filters[] = {{"Markdown", "md;markdown;mdown;mkd;txt"}, {"All files", "*"}};
         SDL_ShowOpenFileDialog(&onOpenDialog, nullptr, win_, filters, 2, nullptr, false);
     } else if (type == "openFolder") {
         SDL_ShowOpenFolderDialog(&onFolderDialog, nullptr, win_,
@@ -631,6 +655,23 @@ void App::handleCommand(const json& c) {
         const int step = c.value("step", 0);
         const float z = step > 0 ? v_.zoom * 1.25f : step < 0 ? v_.zoom / 1.25f : 1.0f;
         setZoom(z, v_.width * 0.5f, 0.0f);
+    } else if (type == "settings") {
+        settingsOpen_ = c.contains("open") ? c.value("open", false) : !settingsOpen_;
+        hoverHref_.clear();
+    } else if (type == "set") {
+        // 設定を 1 つ変える: {key, value}
+        Settings& st = lib_.settings;
+        const std::string key = c.value("key", "");
+        const json v = c.value("value", json());
+        bool doc = false;
+        if (key == "lang" && v.is_string()) st.lang = v.get<std::string>();
+        else if (key == "theme" && v.is_string()) st.theme = v.get<std::string>();
+        else if (key == "font" && v.is_string()) { st.font = v.get<std::string>(); doc = true; }
+        else if (key == "size" && v.is_number()) { st.size = v.get<double>(); doc = true; }
+        else if (key == "lineHeight" && v.is_number()) { st.lineHeight = v.get<double>(); doc = true; }
+        st.fromJson(st.toJson());   // 範囲外・知らない値を戻す
+        lib_.save();
+        applySettings(doc);
     } else if (type == "reflow") {
         v_.reflow = !v_.reflow;
         if (!v_.reflow) {
@@ -701,7 +742,7 @@ void App::handleEvent(const SDL_Event& e) {
             break;
         }
         const SDL_Keymod mod = SDL_GetModState();
-        if (mod & SDL_KMOD_CTRL) {
+        if (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) {   // Mac は ⌘ でも
             setZoom(v_.zoom * std::pow(1.1f, e.wheel.y), e.wheel.mouse_x * pixelDensity_ - areaLeft_,
                     e.wheel.mouse_y * pixelDensity_ - areaTop_);
         } else if (mod & SDL_KMOD_SHIFT) {
@@ -799,6 +840,15 @@ void App::handleEvent(const SDL_Event& e) {
         const SDL_Keymod mod = e.key.mod;
         const bool ctrl = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (mod & SDL_KMOD_SHIFT) != 0;
         const double page = v_.height * 0.9;
+        if (settingsOpen_) {
+            if (k == SDLK_ESCAPE || (ctrl && k == SDLK_COMMA)) settingsOpen_ = false;
+            else if (ctrl && k == SDLK_Q) running_ = false;
+            break;
+        }
+        if (ctrl && k == SDLK_COMMA) {
+            settingsOpen_ = true;
+            break;
+        }
         if (searching_) {
             if (k == SDLK_ESCAPE) {
                 searching_ = false;
@@ -886,6 +936,35 @@ bool App::saveSnapshot(const std::string& path) {
     return backend::savePng(bmp, path);
 }
 
+void App::applySettings(bool relayoutDoc) {
+    const Settings& st = lib_.settings;
+    // 言語: auto は OS の優先言語の先頭が日本語なら日本語、ほかは英語
+    std::string lang = st.lang;
+    if (lang == "auto") {
+        lang = "en";
+        int n = 0;
+        if (SDL_Locale** locs = SDL_GetPreferredLocales(&n)) {
+            if (n > 0 && locs[0] && locs[0]->language && std::string(locs[0]->language) == "ja") lang = "ja";
+            SDL_free(locs);
+        }
+    }
+    lang_ = lang;
+    if (tiles_) tiles_->setTheme(st.theme == "dark" ? 2 : st.theme == "sepia" ? 1 : 0);
+    // 組版の設定: コマンドラインの上書きの上に設定を足す（「文書のまま」は足さない）
+    md::Value ov = baseOverrides_;
+    if (st.size > 0.0) ov.set("size", md::Value::makeNumber(st.size));
+    if (st.lineHeight > 0.0) ov.set("line_height", md::Value::makeNumber(st.lineHeight));
+    if (st.font != "auto") {
+        md::Value list = md::Value::makeList();
+        list.list.push_back(md::Value::makeString(st.font));
+        ov.set("font_body", list);
+    }
+    lo_.overrides = ov;
+    if (relayoutDoc && doc_.view) relayout(lo_, 0);
+    docDirty_ = true;
+    touch();
+}
+
 int App::run() {
     const bool snapshot = !opt_.snapshot.empty();
     v_.zoom = opt_.zoom;
@@ -893,11 +972,26 @@ int App::run() {
     init(snapshot);
     updateSize();
     if (!snapshot) {
-        // 前回の状態（最近使ったもの・フォルダ・タブ）。スナップショットでは読まない（毎回同じ絵にする）
+        // 前回の状態（最近使ったもの・フォルダ・タブ・設定）。スナップショットでは読まない（毎回同じ絵にする）
         if (char* pref = SDL_GetPrefPath("wamsoft", "mdyomu")) {
             lib_.load(fs::u8path(pref));
             SDL_free(pref);
         }
+        if (lib_.loaded) {
+            if (opt_.zoom == 1.0f) v_.zoom = lib_.settings.zoom;   // コマンドラインの --zoom が先
+            sidebar_ = lib_.settings.sidebar;
+            updateSize();
+        }
+    }
+    if (!opt_.lang.empty()) lib_.settings.lang = opt_.lang;
+    if (!opt_.theme.empty()) lib_.settings.theme = opt_.theme;
+    baseOverrides_ = opt_.load.overrides;
+    applySettings(false);
+    // 既定の文書（ようこそ）は UI の言語に合わせる
+    if (opt_.welcome && lang_ == "en") {
+        const fs::path en = fs::u8path(opt_.input).parent_path() / "welcome.en.md";
+        std::error_code ec;
+        if (fs::exists(en, ec)) opt_.input = pathString(en);
     }
     if (!opt_.folder.empty()) {
         lib_.setFolder(fs::u8path(opt_.folder));
@@ -954,6 +1048,10 @@ int App::run() {
         if (pendingFull_ && msSince(lastReflow_) >= kSettleMs) relayout(lo_, 1);   // 幅が落ち着いたので全文を組む
         if (docDirty_ || animating()) frame();
     }
+    // 拡大率と左の欄は終わるときに残す
+    lib_.settings.zoom = v_.zoom;
+    lib_.settings.sidebar = sidebar_;
+    lib_.save();
     return 0;
 }
 

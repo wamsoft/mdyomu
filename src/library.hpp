@@ -17,6 +17,20 @@ struct FileEntry {
     bool dir = false;
 };
 
+/// 表示の設定（state.json の "settings" に保存する）
+struct Settings {
+    std::string lang = "auto";   ///< UI の言語: auto（OS に従う）/ ja / en
+    std::string theme = "light"; ///< light / sepia / dark
+    std::string font = "auto";   ///< 本文の書体: auto（文書のまま）/ serif / sans
+    double size = 0.0;           ///< 本文の文字の大きさ（pt。0 = 文書のまま）
+    double lineHeight = 0.0;     ///< 行の高さ（文字の大きさに対する比。0 = 文書のまま）
+    float zoom = 1.0f;           ///< 拡大率
+    bool sidebar = true;         ///< 左の欄を出す
+
+    nlohmann::json toJson() const;
+    void fromJson(const nlohmann::json& j);
+};
+
 class Library {
 public:
     /// 前回の状態（最近使ったもの・フォルダ・タブ）を読む。prefDir が空なら読まない・書かない（スナップショット）
@@ -44,6 +58,8 @@ public:
     nlohmann::json recentJson() const;
 
     std::string tab = "toc";     ///< 左の欄のタブ（"toc" / "files"）
+    Settings settings;
+    bool loaded = false;         ///< 前回の状態を読めた（設定の zoom・sidebar を使う）
 
 private:
     void scanDir(const std::filesystem::path& dir, int depth, std::vector<FileEntry>& out, size_t& budget) const;
