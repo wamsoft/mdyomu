@@ -10,13 +10,14 @@ namespace mdyomu {
 
 struct AppOptions {
     std::string input;           ///< 開く文書（UTF-8）
+    std::string folder;          ///< 開くフォルダ（UTF-8。input が空ならその中の最初の文書を開く）
     LoadOptions load;
     float zoom = 1.0f;
     bool reflow = true;          ///< 窓の幅で組み直す
     std::string find;            ///< 起動時に検索する文字列
     std::string uiPackage;       ///< UI のパッケージ（.pkb）
     std::vector<std::string> uiFonts;
-    // 窓を出さずに確かめる（隠した窓で描いて PNG にする）
+    // 窓を出さずに確かめる（メモリ上の面に描いて PNG にする）
     std::string snapshot;
     int viewW = 1280, viewH = 800;   ///< --snapshot の窓の大きさ（ポイント）
     double scroll = 0.0;             ///< --snapshot の表示位置（文書の pt）

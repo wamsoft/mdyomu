@@ -1,7 +1,7 @@
 /**
  * mdyomu — jtypeset で Markdown を組んで読むデスクトップ用ビューワー
  *
- *     mdyomu [options] [input.md]
+ *     mdyomu [options] [input.md | folder]
  *
  * 窓での操作:
  *  - ホイール・↑↓・PageUp/PageDown・Home/End でスクロール、Shift+ホイール・←→ で横スクロール（文書が窓より広いとき）
@@ -9,7 +9,8 @@
  *  - 左の目次の項目を押すと飛ぶ。Ctrl+B で目次の出し入れ
  *  - リンクをクリックで開く（文書内・脚注は飛ぶ。Backspace / Alt+← で戻る、Alt+→ で進む）。ドラッグで選択、Ctrl+C で写す、Ctrl+A で全選択
  *  - Ctrl+F で検索（Enter / F3 で次、Shift+Enter / Shift+F3 で前、Esc で閉じる）
- *  - Ctrl+O で開く（ファイルを窓に落としても開く）、F5 / Ctrl+R で読み直す、Ctrl+Q で終わる
+ *  - Ctrl+O で開く、Ctrl+Shift+O でフォルダを開く（ファイル・フォルダを窓に落としても開く）。開いている文書が
+ *    書き換わったら読み直す（見ている行はそのまま）。F5 / Ctrl+R で読み直す、Ctrl+Q で終わる
  */
 #include <cstdio>
 #include <cstdlib>
@@ -34,7 +35,7 @@ namespace fs = std::filesystem;
 namespace {
 
 const char* kUsage =
-    "usage: mdyomu [options] [input.md]\n"
+    "usage: mdyomu [options] [input.md | folder]\n"
     "\n"
     "  --set KEY=VALUE       設定を 1 つ上書きする（front matter と同じキー。複数可）\n"
     "  --zoom Z              拡大率（1 = 96dpi 相当）\n"
@@ -110,7 +111,14 @@ int run(int argc, char** argv) {
     }
 
     // 文書とスナップショットのパスは今のフォルダからの相対なので、フォルダを移る前に絶対パスにする
-    if (!o.input.empty()) o.input = pathString(fs::absolute(fs::u8path(o.input)));
+    if (!o.input.empty()) {
+        o.input = pathString(fs::absolute(fs::u8path(o.input)));
+        std::error_code ec;
+        if (fs::is_directory(fs::u8path(o.input), ec)) {   // フォルダを渡されたらフォルダとして開く
+            o.folder = o.input;
+            o.input.clear();
+        }
+    }
     if (!o.snapshot.empty()) o.snapshot = pathString(fs::absolute(fs::u8path(o.snapshot)));
     // 本文のフォントは data/ からの相対で探す（Markdown 変換器の既定）ので、data/ のあるフォルダへ移る
     const fs::path root = findRoot();
@@ -122,7 +130,7 @@ int run(int argc, char** argv) {
                           "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "data/Noto-COLRv1.ttf"}) {
         o.uiFonts.push_back(f);
     }
-    if (o.input.empty()) {
+    if (o.input.empty() && o.folder.empty()) {
         const fs::path welcome = root / "data" / "welcome.md";
         std::error_code ec;
         if (fs::exists(welcome, ec)) o.input = pathString(welcome);

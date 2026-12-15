@@ -4,12 +4,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 
 #include <SDL3/SDL.h>
 #include <nlohmann/json.hpp>
 
+#include "library.hpp"
 #include "marks.hpp"
 #include "tiles.hpp"
 #include "typeset/backend/raster.hpp"
@@ -20,6 +22,7 @@ namespace mdyomu {
 
 using namespace typeset;
 using nlohmann::json;
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -28,15 +31,62 @@ constexpr float kBottomBar = 26.0f;    // 下の帯の高さ
 constexpr float kSidebar = 260.0f;     // 目次の幅（出しているとき）
 constexpr double kSettleMs = 250.0;    // 窓の幅が変わらなくなってから全文を組むまで
 constexpr double kAnimateMs = 1000.0;  // 入力や状態が変わったあと UI を動かし続ける時間（transition の分）
+constexpr double kPollMs = 1000.0;     // 開いている文書の更新を見る間隔
+constexpr double kScanMs = 3000.0;     // フォルダの一覧を走査し直す間隔
 
-Uint32 g_openEvent = 0;                // ファイルを開くダイアログの結果（data1 に new した std::string）
+Uint32 g_openEvent = 0;                // 開くダイアログの結果（data1 に new した std::string。code 1 = フォルダ）
 
-void SDLCALL onOpenDialog(void*, const char* const* files, int) {
+void postOpen(const char* const* files, Sint32 code) {
     if (!files || !files[0]) return;
     SDL_Event e{};
     e.type = g_openEvent;
+    e.user.code = code;
     e.user.data1 = new std::string(files[0]);
     SDL_PushEvent(&e);
+}
+void SDLCALL onOpenDialog(void*, const char* const* files, int) { postOpen(files, 0); }
+void SDLCALL onFolderDialog(void*, const char* const* files, int) { postOpen(files, 1); }
+
+/// 控えた位置の段落の文字列（段落の無いブロックなら空）
+std::u16string anchorText(const page::ContinuousDocument& d, const view::ScrollAnchor& a) {
+    if (!a.valid || a.para == static_cast<size_t>(-1)) return {};
+    for (const page::BlockResult& b : d.blocks) {
+        if (b.kind == a.kind && b.blockIndex == a.blockIndex && a.para < b.paragraphs.size()) {
+            return *b.paragraphs[a.para].frag.text;
+        }
+    }
+    return {};
+}
+
+/**
+ * 文書を読み直したあと、控えた位置の段落を中身で探し直す（上に段落を足し引きするとブロックの番号がずれるので）。
+ * 同じ文字列の段落のうち、前のブロックの番号にいちばん近いものへ控えを付け替える。見つからなければそのまま
+ */
+void rebaseAnchor(const page::ContinuousDocument& d, view::ScrollAnchor& a, const std::u16string& text) {
+    if (text.empty()) return;
+    size_t best = static_cast<size_t>(-1), bestPara = 0, bestDist = static_cast<size_t>(-1);
+    for (const page::BlockResult& b : d.blocks) {
+        if (b.kind != a.kind) continue;
+        for (size_t i = 0; i < b.paragraphs.size(); ++i) {
+            if (*b.paragraphs[i].frag.text != text) continue;
+            const size_t dist = b.blockIndex > a.blockIndex ? b.blockIndex - a.blockIndex : a.blockIndex - b.blockIndex;
+            if (dist < bestDist) {
+                best = b.blockIndex;
+                bestPara = i;
+                bestDist = dist;
+            }
+        }
+    }
+    if (best == static_cast<size_t>(-1)) return;
+    a.blockIndex = best;
+    a.para = bestPara;
+}
+
+/// 更新時刻（無ければ既定値）
+fs::file_time_type mtimeOf(const std::string& path) {
+    std::error_code ec;
+    const fs::file_time_type t = fs::last_write_time(fs::u8path(path), ec);
+    return ec ? fs::file_time_type{} : t;
 }
 
 class App {
@@ -53,6 +103,9 @@ private:
 
     // ---- 文書
     void open(const std::string& path);
+    void openFolder(const std::string& path);      // フォルダを開いて一覧を出し、最初の文書を開く
+    void poll();                                   // 文書の更新を見て読み直す・フォルダを走査し直す
+    void refreshFiles();                           // UI へ送るファイルの一覧を作り直す
     void relayout(const LoadOptions& next, int kind);   // 0 = 読み直す、1 = 全文、2 = 見えている所だけ
     void checkReflow();
     void openLink(const std::string& href);
@@ -111,6 +164,13 @@ private:
     std::vector<Heading> headings_;
     json toc_ = json::array();
     std::vector<double> forward_;      // 進む（戻ったときに積む）
+    Library lib_;                      // フォルダの一覧・最近使ったもの
+    json files_ = json::array();       // UI へ送るファイルの一覧（作り直すのは変わったときだけ）
+    fs::file_time_type docMtime_{};    // 開いている文書の更新時刻
+    Clock::time_point lastPoll_ = Clock::now();
+    Clock::time_point lastScan_ = Clock::now();
+    std::string notice_;               // 下の帯に一時的に出す知らせ（「更新を読み直しました」など）
+    Clock::time_point noticeUntil_ = Clock::now();
     bool running_ = true;
     bool docDirty_ = true;             // 本文の画面を組み立て直す
     Clock::time_point animateUntil_ = Clock::now();
@@ -203,6 +263,10 @@ void App::open(const std::string& path) {
         pendingFull_ = false;
         if (!marks_.query.empty()) runSearch(false);
         if (win_) SDL_SetWindowTitle(win_, ("mdyomu — " + doc_.fileName()).c_str());
+        docMtime_ = mtimeOf(doc_.path);
+        lib_.addRecent(fs::u8path(doc_.path));
+        lib_.save();
+        refreshFiles();
     } catch (const std::exception& ex) {
         logError(std::string("mdyomu: ") + ex.what());
     }
@@ -210,16 +274,62 @@ void App::open(const std::string& path) {
     touch();
 }
 
+void App::openFolder(const std::string& path) {
+    if (!lib_.setFolder(fs::u8path(path))) {
+        logError("mdyomu: フォルダを開けない: " + path);
+        return;
+    }
+    lib_.tab = "files";
+    if (!sidebar_) {
+        sidebar_ = true;
+        updateSize();
+    }
+    lastScan_ = Clock::now();
+    const fs::path first = lib_.firstDocument();
+    if (!first.empty()) open(pathString(first));
+    lib_.save();
+    refreshFiles();
+    touch();
+}
+
+void App::refreshFiles() {
+    files_ = lib_.filesJson(doc_.view ? fs::u8path(doc_.path) : fs::path());
+}
+
+void App::poll() {
+    lastPoll_ = Clock::now();
+    // 開いている文書が書き換わったら読み直す（見ている行はそのまま。保存の途中で読めなければ次の機会に）
+    if (doc_.view && !dragging_) {
+        const fs::file_time_type t = mtimeOf(doc_.path);
+        if (t != fs::file_time_type{} && t != docMtime_) {
+            docMtime_ = t;
+            relayout(lo_, 0);
+            notice_ = "更新を読み直しました";
+            noticeUntil_ = Clock::now() + std::chrono::seconds(3);
+            touch();
+        }
+    }
+    if (!lib_.folder().empty() && msSince(lastScan_) >= kScanMs) {
+        lastScan_ = Clock::now();
+        if (lib_.rescan()) {
+            refreshFiles();
+            touch();
+        }
+    }
+}
+
 void App::relayout(const LoadOptions& next, int kind) {
     if (!doc_.view) return;
     try {
         tiles_->idle();   // 組む間はワーカーにフォントを使わせない
-        const view::ScrollAnchor keep = view::scrollAnchorAt(doc_.view->doc, v_.scrollY);
+        view::ScrollAnchor keep = view::scrollAnchorAt(doc_.view->doc, v_.scrollY);
+        const std::u16string keepText = kind == 0 ? anchorText(doc_.view->doc, keep) : std::u16string();
         const size_t blocksBefore = doc_.blocks;
         const auto t0 = Clock::now();
         if (kind == 0) {
             Document nd = loadDocument(doc_.path, next);
             doc_ = std::move(nd);
+            docMtime_ = mtimeOf(doc_.path);
         } else if (kind == 1) {
             relayoutFull(doc_, next);
         } else {
@@ -229,6 +339,7 @@ void App::relayout(const LoadOptions& next, int kind) {
         lastReflowMs_ = msSince(t0);
         lo_ = next;
         updateHeadings();
+        if (kind == 0) rebaseAnchor(doc_.view->doc, keep, keepText);
         if (const auto y = view::resolveScrollAnchor(doc_.view->doc, keep)) v_.scrollY = *y;
         v_.clamp(doc_);
         history_.clear();
@@ -266,6 +377,24 @@ void App::openLink(const std::string& href) {
             logError("mdyomu: 文書内に無いリンク先: " + href);
         }
     } else if (!href.empty()) {
+        // 相対パスの Markdown（同じフォルダの別の文書へのリンク）はここで開く。#以降は開いたあとで飛ぶ
+        const bool scheme = href.find("://") != std::string::npos || href.rfind("mailto:", 0) == 0;
+        if (!scheme && doc_.view) {
+            const size_t hash = href.find('#');
+            const std::string file = href.substr(0, hash);
+            std::error_code ec;
+            const fs::path target = fs::weakly_canonical(fs::u8path(doc_.path).parent_path() / fs::u8path(file), ec);
+            if (!file.empty() && isMarkdownFile(target) && fs::is_regular_file(target, ec)) {
+                open(pathString(target));
+                if (hash != std::string::npos && doc_.view) {
+                    if (const auto y = view::anchorPosition(doc_.view->doc, href.substr(hash))) {
+                        v_.scrollY = *y - 12.0;
+                        v_.clamp(doc_);
+                    }
+                }
+                return;
+            }
+        }
         SDL_OpenURL(href.c_str());
     }
 }
@@ -413,7 +542,9 @@ void App::composeDocument() {
 
 json App::uiState() const {
     std::string status;
-    if (searching_ || !marks_.query.empty()) {
+    if (!notice_.empty() && Clock::now() < noticeUntil_) {
+        status = notice_;
+    } else if (searching_ || !marks_.query.empty()) {
         status = "検索: " + text::utf16ToUtf8(marks_.query) + (searching_ ? "▏" : "") + " — " +
                  (marks_.hits.empty() ? std::string("当たり無し")
                                       : std::to_string(marks_.current + 1) + " / " + std::to_string(marks_.hits.size()));
@@ -441,6 +572,10 @@ json App::uiState() const {
                 {"sidebar", sidebar_},
                 {"sidebarWidth", kSidebar},
                 {"toc", toc_},
+                {"tab", lib_.tab},
+                {"folder", lib_.folder().empty() ? std::string() : pathString(lib_.folder().filename())},
+                {"files", files_},
+                {"recent", lib_.recentJson()},
                 {"current", currentHeading()},
                 {"progress", progress},
                 {"status", status}};
@@ -452,6 +587,22 @@ void App::handleCommand(const json& c) {
     if (type == "open") {
         static const SDL_DialogFileFilter filters[] = {{"Markdown", "md;markdown;txt"}, {"すべて", "*"}};
         SDL_ShowOpenFileDialog(&onOpenDialog, nullptr, win_, filters, 2, nullptr, false);
+    } else if (type == "openFolder") {
+        SDL_ShowOpenFolderDialog(&onFolderDialog, nullptr, win_,
+                                 lib_.folder().empty() ? nullptr : pathString(lib_.folder()).c_str(), false);
+    } else if (type == "tab") {
+        lib_.tab = c.value("value", "toc") == "files" ? "files" : "toc";
+        lib_.save();
+    } else if (type == "file") {
+        const int i = c.value("index", -1);
+        if (i >= 0) {
+            const fs::path p = lib_.activate(static_cast<size_t>(i));
+            if (!p.empty()) open(pathString(p));
+            refreshFiles();
+        }
+    } else if (type == "recent") {
+        const int i = c.value("index", -1);
+        if (i >= 0 && i < static_cast<int>(lib_.recents().size())) open(pathString(lib_.recents()[i]));
     } else if (type == "reload") {
         relayout(lo_, 0);
     } else if (type == "toc") {
@@ -521,7 +672,8 @@ void App::frame() {
 void App::handleEvent(const SDL_Event& e) {
     if (e.type == g_openEvent) {
         auto* path = static_cast<std::string*>(e.user.data1);
-        open(*path);
+        if (e.user.code == 1) openFolder(*path);
+        else open(*path);
         delete path;
         return;
     }
@@ -536,7 +688,11 @@ void App::handleEvent(const SDL_Event& e) {
         touch();
         break;
     case SDL_EVENT_DROP_FILE:
-        if (e.drop.data) open(e.drop.data);
+        if (e.drop.data) {
+            std::error_code ec;
+            if (fs::is_directory(fs::u8path(e.drop.data), ec)) openFolder(e.drop.data);
+            else open(e.drop.data);
+        }
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
         touch();
@@ -668,7 +824,7 @@ void App::handleEvent(const SDL_Event& e) {
             searching_ = true;
             SDL_StartTextInput(win_);
         } else if (ctrl && k == SDLK_O) {
-            handleCommand(json{{"type", "open"}});
+            handleCommand(json{{"type", shift ? "openFolder" : "open"}});
         } else if (k == SDLK_F3) {
             stepSearch(shift);
         } else if (ctrl && k == SDLK_C) {
@@ -736,7 +892,23 @@ int App::run() {
     v_.reflow = opt_.reflow;
     init(snapshot);
     updateSize();
+    if (!snapshot) {
+        // 前回の状態（最近使ったもの・フォルダ・タブ）。スナップショットでは読まない（毎回同じ絵にする）
+        if (char* pref = SDL_GetPrefPath("wamsoft", "mdyomu")) {
+            lib_.load(fs::u8path(pref));
+            SDL_free(pref);
+        }
+    }
+    if (!opt_.folder.empty()) {
+        lib_.setFolder(fs::u8path(opt_.folder));
+        lib_.tab = "files";
+        if (opt_.input.empty()) {
+            const fs::path first = lib_.firstDocument();
+            if (!first.empty()) opt_.input = pathString(first);
+        }
+    }
     if (!opt_.input.empty()) open(opt_.input);
+    refreshFiles();
     if (!opt_.find.empty()) {
         marks_.query = text::utf8ToUtf16(opt_.find);
         runSearch(false);
@@ -769,11 +941,16 @@ int App::run() {
                 handleEvent(e);
                 while (SDL_PollEvent(&e)) handleEvent(e);
             }
-        } else if (SDL_WaitEvent(&e)) {
-            handleEvent(e);
-            while (SDL_PollEvent(&e)) handleEvent(e);
+        } else {
+            // 何もしていなければイベントを待つ。文書の更新を見るため kPollMs ごとに起きる
+            const double remaining = std::max(1.0, kPollMs - msSince(lastPoll_));
+            if (SDL_WaitEventTimeout(&e, static_cast<Sint32>(std::ceil(remaining)))) {
+                handleEvent(e);
+                while (SDL_PollEvent(&e)) handleEvent(e);
+            }
         }
         if (!running_) break;
+        if (msSince(lastPoll_) >= kPollMs) poll();
         if (pendingFull_ && msSince(lastReflow_) >= kSettleMs) relayout(lo_, 1);   // 幅が落ち着いたので全文を組む
         if (docDirty_ || animating()) frame();
     }

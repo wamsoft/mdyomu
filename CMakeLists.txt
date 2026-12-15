@@ -86,6 +86,7 @@ add_executable(mdyomu
     src/main.cpp
     src/app.cpp
     src/document.cpp
+    src/library.cpp
     src/marks.cpp
     src/sdl_mesh2d.cpp
     src/ui_layer.cpp)
