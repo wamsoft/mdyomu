@@ -109,6 +109,7 @@ double relayoutVisible(Document& d, const LoadOptions& lo, double y0, double y1)
     // 前の文書のブロックの並びのまま、組んだものを差し替え、ほかは推定の高さの空箱にする
     page::ContinuousDocument doc;
     doc.writingMode = old.writingMode;
+    doc.headings = part.blocks.empty() ? old.headings : part.headings;
     const double ratio = newLine > 0.0f && d.lineLength > 0.0f ? d.lineLength / newLine : 1.0;
     double pos = old.blocks.empty() ? 0.0 : old.blocks.front().top;
     size_t k = 0;

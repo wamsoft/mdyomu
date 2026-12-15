@@ -25,6 +25,7 @@ namespace {
 
 constexpr float kTopBar = 40.0f;       // 上の帯の高さ（ポイント。UI の論理 px と同じ）
 constexpr float kBottomBar = 26.0f;    // 下の帯の高さ
+constexpr float kSidebar = 260.0f;     // 目次の幅（出しているとき）
 constexpr double kSettleMs = 250.0;    // 窓の幅が変わらなくなってから全文を組むまで
 constexpr double kAnimateMs = 1000.0;  // 入力や状態が変わったあと UI を動かし続ける時間（transition の分）
 
@@ -55,6 +56,9 @@ private:
     void relayout(const LoadOptions& next, int kind);   // 0 = 読み直す、1 = 全文、2 = 見えている所だけ
     void checkReflow();
     void openLink(const std::string& href);
+    void jumpTo(double y);                         // 文書内で飛ぶ（戻る履歴に積む）
+    void updateHeadings();                         // 組み直したら目次と見出しの位置を作り直す
+    int currentHeading() const;                    // 表示の上端にかかっている節（無ければ -1）
     void runSearch(bool keepCurrent);
     void stepSearch(bool back);
     void copySelection();
@@ -97,6 +101,16 @@ private:
     int winW_ = 0, winH_ = 0;          // 窓（UI の論理 px = ピクセル / 表示の倍率）
     float pixelDensity_ = 1.0f;        // 窓の座標（イベント）→ ピクセル（macOS の Retina で 2。Windows は 1）
     float areaTop_ = 0.0f;             // 本文の領域の上端（ピクセル）
+    float areaLeft_ = 0.0f;            // 本文の領域の左端（ピクセル。目次を出しているとき）
+    bool sidebar_ = true;              // 目次を出す
+    struct Heading {
+        std::string title;
+        int level = 1;
+        double y = 0.0;                // 文書座標
+    };
+    std::vector<Heading> headings_;
+    json toc_ = json::array();
+    std::vector<double> forward_;      // 進む（戻ったときに積む）
     bool running_ = true;
     bool docDirty_ = true;             // 本文の画面を組み立て直す
     Clock::time_point animateUntil_ = Clock::now();
@@ -105,7 +119,7 @@ private:
     bool pendingFull_ = false;
     Clock::time_point lastReflow_ = Clock::now();
     std::string hoverHref_;
-    std::vector<double> history_;
+    std::vector<double> history_;     // 戻る
     bool searching_ = false;
     bool dragging_ = false;            // 本文で選択している
     bool uiPress_ = false;             // UI の上でボタンを押している
@@ -180,10 +194,12 @@ void App::open(const std::string& path) {
         lastReflowMs_ = msSince(t0);
         doc_ = std::move(nd);
         lo_ = next;
+        updateHeadings();
         v_.scrollY = v_.scrollX = 0.0;
         v_.clamp(doc_);
         marks_.clear();
         history_.clear();
+        forward_.clear();
         pendingFull_ = false;
         if (!marks_.query.empty()) runSearch(false);
         if (win_) SDL_SetWindowTitle(win_, ("mdyomu — " + doc_.fileName()).c_str());
@@ -212,9 +228,11 @@ void App::relayout(const LoadOptions& next, int kind) {
         }
         lastReflowMs_ = msSince(t0);
         lo_ = next;
+        updateHeadings();
         if (const auto y = view::resolveScrollAnchor(doc_.view->doc, keep)) v_.scrollY = *y;
         v_.clamp(doc_);
         history_.clear();
+        forward_.clear();
         // 位置（ブロック・段落・文字）は幅に依らないので、ブロックの並びが同じなら選択と検索の当たりはそのまま
         if (kind == 0 || doc_.blocks != blocksBefore) {
             marks_.selA.reset();
@@ -243,16 +261,47 @@ void App::checkReflow() {
 void App::openLink(const std::string& href) {
     if (!href.empty() && href[0] == '#') {
         if (const auto y = view::anchorPosition(doc_.view->doc, href)) {
-            history_.push_back(v_.scrollY);
-            v_.scrollY = *y - 12.0;
-            v_.clamp(doc_);
-            docDirty_ = true;
+            jumpTo(*y);
         } else {
             logError("mdyomu: 文書内に無いリンク先: " + href);
         }
     } else if (!href.empty()) {
         SDL_OpenURL(href.c_str());
     }
+}
+
+void App::jumpTo(double y) {
+    history_.push_back(v_.scrollY);
+    forward_.clear();
+    v_.scrollY = y - 12.0;
+    v_.clamp(doc_);
+    docDirty_ = true;
+}
+
+void App::updateHeadings() {
+    headings_.clear();
+    toc_ = json::array();
+    if (!doc_.view) return;
+    const page::ContinuousDocument& d = doc_.view->doc;
+    for (size_t i = 0; i < d.headings.size(); ++i) {
+        Heading h;
+        h.title = text::utf16ToUtf8(d.headings[i].title);
+        h.level = d.headings[i].level;
+        if (const auto y = view::anchorPosition(d, "heading:" + std::to_string(i))) h.y = *y;
+        toc_.push_back(json{{"t", h.title}, {"l", h.level}});
+        headings_.push_back(std::move(h));
+    }
+}
+
+int App::currentHeading() const {
+    // 表示の上端から少し下（見出しへ飛んだときの余白 12pt ＋ α）までに始まった最後の見出し
+    const double y = v_.scrollY + 24.0;
+    int cur = -1;
+    for (size_t i = 0; i < headings_.size(); ++i) {
+        if (headings_[i].y <= y) cur = static_cast<int>(i);
+        else break;
+    }
+    return cur;
 }
 
 void App::runSearch(bool keepCurrent) {
@@ -307,7 +356,8 @@ void App::updateSize() {
     winH_ = static_cast<int>(std::lround(ph / v_.density));
     areaTop_ = std::round(kTopBar * v_.density);
     const int areaBottom = static_cast<int>(std::round(kBottomBar * v_.density));
-    v_.width = std::max(1, pw);
+    areaLeft_ = sidebar_ ? std::round(kSidebar * v_.density) : 0.0f;
+    v_.width = std::max(1, pw - static_cast<int>(areaLeft_));
     v_.height = std::max(1, ph - static_cast<int>(areaTop_) - areaBottom);
     if (!docTex_ || docTexW_ != v_.width || docTexH_ != v_.height) {
         if (docTex_) SDL_DestroyTexture(docTex_);
@@ -341,13 +391,12 @@ void App::scrollBy(double px, double pxX) {
 }
 
 Point App::toDoc(float px, float py) const {
-    return Point{(px - v_.dx(doc_)) / v_.scale(),
+    return Point{(px - areaLeft_ - v_.dx(doc_)) / v_.scale(),
                  static_cast<Pt>((static_cast<double>(v_.devTop()) + (py - areaTop_)) / v_.scale())};
 }
 
 bool App::inDocArea(float x, float y) const {
-    (void)x;
-    return y >= kTopBar && y < winH_ - kBottomBar;
+    return y >= kTopBar && y < winH_ - kBottomBar && x >= (sidebar_ ? kSidebar : 0.0f);
 }
 
 void App::composeDocument() {
@@ -388,6 +437,11 @@ json App::uiState() const {
                 {"zoom", static_cast<int>(std::lround(v_.zoom * 100.0f))},
                 {"reflow", v_.reflow},
                 {"canBack", !history_.empty()},
+                {"canForward", !forward_.empty()},
+                {"sidebar", sidebar_},
+                {"sidebarWidth", kSidebar},
+                {"toc", toc_},
+                {"current", currentHeading()},
                 {"progress", progress},
                 {"status", status}};
 }
@@ -400,8 +454,23 @@ void App::handleCommand(const json& c) {
         SDL_ShowOpenFileDialog(&onOpenDialog, nullptr, win_, filters, 2, nullptr, false);
     } else if (type == "reload") {
         relayout(lo_, 0);
+    } else if (type == "toc") {
+        const int i = c.value("index", -1);
+        if (i >= 0 && i < static_cast<int>(headings_.size())) jumpTo(headings_[i].y);
+    } else if (type == "sidebar") {
+        sidebar_ = !sidebar_;
+        updateSize();
+    } else if (type == "forward") {
+        if (!forward_.empty()) {
+            history_.push_back(v_.scrollY);
+            v_.scrollY = forward_.back();
+            forward_.pop_back();
+            v_.clamp(doc_);
+            docDirty_ = true;
+        }
     } else if (type == "back") {
         if (!history_.empty()) {
+            forward_.push_back(v_.scrollY);
             v_.scrollY = history_.back();
             history_.pop_back();
             v_.clamp(doc_);
@@ -443,7 +512,7 @@ void App::frame() {
 
     SDL_SetRenderDrawColor(ren_, 0xE2, 0xE8, 0xF0, 0xFF);
     SDL_RenderClear(ren_);
-    const SDL_FRect dst{0.0f, areaTop_, static_cast<float>(v_.width), static_cast<float>(v_.height)};
+    const SDL_FRect dst{areaLeft_, areaTop_, static_cast<float>(v_.width), static_cast<float>(v_.height)};
     SDL_RenderTexture(ren_, docTex_, nullptr, &dst);
     ui_->draw(v_.density);
     SDL_RenderPresent(ren_);
@@ -477,7 +546,7 @@ void App::handleEvent(const SDL_Event& e) {
         }
         const SDL_Keymod mod = SDL_GetModState();
         if (mod & SDL_KMOD_CTRL) {
-            setZoom(v_.zoom * std::pow(1.1f, e.wheel.y), e.wheel.mouse_x * pixelDensity_,
+            setZoom(v_.zoom * std::pow(1.1f, e.wheel.y), e.wheel.mouse_x * pixelDensity_ - areaLeft_,
                     e.wheel.mouse_y * pixelDensity_ - areaTop_);
         } else if (mod & SDL_KMOD_SHIFT) {
             scrollBy(0.0, -e.wheel.y * 120.0 * v_.density);
@@ -618,6 +687,10 @@ void App::handleEvent(const SDL_Event& e) {
             }
         } else if (ctrl && k == SDLK_Q) {
             running_ = false;
+        } else if ((mod & SDL_KMOD_ALT) && k == SDLK_RIGHT) {
+            handleCommand(json{{"type", "forward"}});
+        } else if (ctrl && k == SDLK_B) {
+            handleCommand(json{{"type", "sidebar"}});
         } else if (k == SDLK_BACKSPACE || ((mod & SDL_KMOD_ALT) && k == SDLK_LEFT)) {
             handleCommand(json{{"type", "back"}});
         } else if (k == SDLK_DOWN) scrollBy(60.0 * v_.density);
