@@ -57,7 +57,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build autoconf automake libtool pkg-config \
-            libx11-dev libxft-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libx11-dev libxft-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxinerama-dev \
             libwayland-dev libxkbcommon-dev libegl1-mesa-dev libdecor-0-dev
 
       - name: macOS packages
@@ -96,12 +96,14 @@ jobs:
       - name: Fonts
         run: python data/download_fonts.py
 
+      # Windows の Git Bash では /usr/bin/link.exe（coreutils）が MSVC の link.exe より先に見つかり、PocketJS SDK の cargo が
+      # それで繋ごうとして失敗する。構成とビルドは pwsh で走らせる（3 OS の runner にある）
       - name: Configure
-        shell: bash
+        shell: pwsh
         run: cmake --preset ${{ matrix.preset }}
 
       - name: Build
-        shell: bash
+        shell: pwsh
         run: cmake --build build/${{ matrix.preset }} --config Release
 
       # 窓を出さずに（SDL の offscreen ドライバ）本文と UI を 1 画面に組んで PNG にする
