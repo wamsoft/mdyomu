@@ -1,5 +1,7 @@
-# ビルドと、窓を出さずに 1 画面を組む確認（Windows / Linux / macOS）
-# 文書（*.md）だけの変更では走らない。
+# ビルドと、窓を作らずに 1 画面を組む確認（Windows / Linux / macOS）
+#
+# 初期開発のあいだは手動でだけ走らせる（Actions の画面の "Run workflow"）。普段は Windows で作り、
+# きりの良いところで手元の Mac / Linux でビルドを確かめるか、これを走らせる。
 #
 # 依存（jtypeset・glyphware・kzpocket・PocketJS）は CMake が GitHub から取る。
 # PocketJS の C SDK は CMake が bun と Rust で作る（cmake/pocket_sdk.cmake）。
@@ -8,15 +10,6 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
-  pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
   workflow_dispatch:
 
 concurrency:
