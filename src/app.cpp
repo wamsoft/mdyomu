@@ -83,6 +83,7 @@ private:
     Marks marks_;
 
     SDL_Window* win_ = nullptr;
+    SDL_Surface* surface_ = nullptr;   // スナップショットの描き先（窓の代わり）
     SDL_Renderer* ren_ = nullptr;
     SDL_Cursor* hand_ = nullptr;
     SDL_Cursor* ibeam_ = nullptr;
@@ -116,10 +117,19 @@ private:
 // ------------------------------------------------------------------------------
 
 void App::init(bool hidden) {
+    if (hidden) {
+        // スナップショット: 窓を作らず、メモリ上の面にソフトウェア描画で描く（画面の無い CI でも 3 OS で同じに動く）
+        surface_ = SDL_CreateSurface(opt_.viewW, opt_.viewH, SDL_PIXELFORMAT_ARGB8888);
+        if (!surface_) throw std::runtime_error(std::string("SDL_CreateSurface: ") + SDL_GetError());
+        ren_ = SDL_CreateSoftwareRenderer(surface_);
+        if (!ren_) throw std::runtime_error(std::string("SDL_CreateSoftwareRenderer: ") + SDL_GetError());
+        tiles_ = std::make_unique<TileCache>();
+        ui_ = std::make_unique<UiLayer>(ren_, opt_.uiPackage, opt_.uiFonts);
+        return;
+    }
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
     g_openEvent = SDL_RegisterEvents(1);
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (hidden) flags |= SDL_WINDOW_HIDDEN;
     win_ = SDL_CreateWindow("mdyomu", opt_.viewW, opt_.viewH, flags);
     if (!win_) throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());
     SDL_SetWindowMinimumSize(win_, 560, 360);
@@ -145,6 +155,8 @@ void App::shutdown() {
     hand_ = ibeam_ = arrow_ = nullptr;
     if (ren_) SDL_DestroyRenderer(ren_);
     ren_ = nullptr;
+    if (surface_) SDL_DestroySurface(surface_);
+    surface_ = nullptr;
     if (win_) {
         SDL_DestroyWindow(win_);
         win_ = nullptr;
@@ -174,7 +186,7 @@ void App::open(const std::string& path) {
         history_.clear();
         pendingFull_ = false;
         if (!marks_.query.empty()) runSearch(false);
-        SDL_SetWindowTitle(win_, ("mdyomu — " + doc_.fileName()).c_str());
+        if (win_) SDL_SetWindowTitle(win_, ("mdyomu — " + doc_.fileName()).c_str());
     } catch (const std::exception& ex) {
         logError(std::string("mdyomu: ") + ex.what());
     }
@@ -279,11 +291,17 @@ void App::copySelection() {
 
 void App::updateSize() {
     int pw = 0, ph = 0;
-    SDL_GetWindowSizeInPixels(win_, &pw, &ph);
-    pixelDensity_ = SDL_GetWindowPixelDensity(win_);
+    if (win_) {
+        SDL_GetWindowSizeInPixels(win_, &pw, &ph);
+        pixelDensity_ = SDL_GetWindowPixelDensity(win_);
+    } else {
+        pw = surface_->w;
+        ph = surface_->h;
+        pixelDensity_ = 1.0f;
+    }
     if (pixelDensity_ <= 0.0f) pixelDensity_ = 1.0f;
     // UI と本文の倍率は表示の倍率（Windows の 200% 表示、macOS の Retina とも。= 画素密度 × 内容の倍率）
-    v_.density = SDL_GetWindowDisplayScale(win_);
+    v_.density = win_ ? SDL_GetWindowDisplayScale(win_) : 1.0f;
     if (v_.density <= 0.0f) v_.density = 1.0f;
     winW_ = static_cast<int>(std::lround(pw / v_.density));
     winH_ = static_cast<int>(std::lround(ph / v_.density));

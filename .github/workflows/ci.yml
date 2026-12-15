@@ -106,12 +106,9 @@ jobs:
         shell: pwsh
         run: cmake --build build/${{ matrix.preset }} --config Release
 
-      # 窓を出さずに本文と UI を 1 画面に組んで PNG にする。Windows / Linux は SDL の offscreen ドライバ（ソフトウェア描画）、
-      # macOS は offscreen が窓を作るときに OpenGL を読もうとして失敗するので、runner にある窓のサーバー（Cocoa）で隠した窓に描く
+      # 窓を作らずに（メモリ上の面にソフトウェア描画で）本文と UI を 1 画面に組んで PNG にする
       - name: Snapshot
         shell: bash
-        env:
-          SDL_VIDEO_DRIVER: ${{ runner.os == 'macOS' && '' || 'offscreen' }}
         run: |
           exe=$(find build/${{ matrix.preset }} -maxdepth 3 -type f \( -name mdyomu -o -name mdyomu.exe \) | head -1)
           echo "exe: $exe"
