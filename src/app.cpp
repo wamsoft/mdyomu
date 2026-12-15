@@ -1,0 +1,699 @@
+#include "app.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <stdexcept>
+
+#include <SDL3/SDL.h>
+#include <nlohmann/json.hpp>
+
+#include "marks.hpp"
+#include "tiles.hpp"
+#include "typeset/backend/raster.hpp"
+#include "typeset/text/utf.hpp"
+#include "ui_layer.hpp"
+
+namespace mdyomu {
+
+using namespace typeset;
+using nlohmann::json;
+
+namespace {
+
+constexpr float kTopBar = 40.0f;       // 上の帯の高さ（ポイント。UI の論理 px と同じ）
+constexpr float kBottomBar = 26.0f;    // 下の帯の高さ
+constexpr double kSettleMs = 250.0;    // 窓の幅が変わらなくなってから全文を組むまで
+constexpr double kAnimateMs = 1000.0;  // 入力や状態が変わったあと UI を動かし続ける時間（transition の分）
+
+Uint32 g_openEvent = 0;                // ファイルを開くダイアログの結果（data1 に new した std::string）
+
+void SDLCALL onOpenDialog(void*, const char* const* files, int) {
+    if (!files || !files[0]) return;
+    SDL_Event e{};
+    e.type = g_openEvent;
+    e.user.data1 = new std::string(files[0]);
+    SDL_PushEvent(&e);
+}
+
+class App {
+public:
+    explicit App(const AppOptions& o) : opt_(o), lo_(o.load) {}
+    ~App() { shutdown(); }
+
+    int run();
+
+private:
+    // ---- 初期化・後始末
+    void init(bool hidden);
+    void shutdown();
+
+    // ---- 文書
+    void open(const std::string& path);
+    void relayout(const LoadOptions& next, int kind);   // 0 = 読み直す、1 = 全文、2 = 見えている所だけ
+    void checkReflow();
+    void openLink(const std::string& href);
+    void runSearch(bool keepCurrent);
+    void stepSearch(bool back);
+    void copySelection();
+
+    // ---- 表示
+    void updateSize();
+    void setZoom(float z, float anchorX, float anchorY);
+    void scrollBy(double px, double pxX = 0.0);
+    Point toDoc(float px, float py) const;       // 窓のピクセル → 文書の pt
+    bool inDocArea(float x, float y) const;       // UI の論理 px
+    float uiX(float c) const { return c * pixelDensity_ / v_.density; }   // 窓の座標 → UI の論理 px
+    void composeDocument();
+    void frame();
+    json uiState() const;
+    void handleCommand(const json& c);
+    void handleEvent(const SDL_Event& e);
+    void touch() { animateUntil_ = Clock::now() + std::chrono::milliseconds((int)kAnimateMs); }
+    bool animating() const { return Clock::now() < animateUntil_; }
+    bool saveSnapshot(const std::string& path);
+
+    AppOptions opt_;
+    bool debug_ = SDL_getenv("MDYOMU_DEBUG") != nullptr;
+    LoadOptions lo_;
+    Document doc_;
+    View v_;
+    Marks marks_;
+
+    SDL_Window* win_ = nullptr;
+    SDL_Renderer* ren_ = nullptr;
+    SDL_Cursor* hand_ = nullptr;
+    SDL_Cursor* ibeam_ = nullptr;
+    SDL_Cursor* arrow_ = nullptr;
+    SDL_Texture* docTex_ = nullptr;
+    int docTexW_ = 0, docTexH_ = 0;
+    std::unique_ptr<TileCache> tiles_;
+    std::unique_ptr<UiLayer> ui_;
+    std::vector<uint32_t> buf_;
+
+    int winW_ = 0, winH_ = 0;          // 窓（UI の論理 px = ピクセル / 表示の倍率）
+    float pixelDensity_ = 1.0f;        // 窓の座標（イベント）→ ピクセル（macOS の Retina で 2。Windows は 1）
+    float areaTop_ = 0.0f;             // 本文の領域の上端（ピクセル）
+    bool running_ = true;
+    bool docDirty_ = true;             // 本文の画面を組み立て直す
+    Clock::time_point animateUntil_ = Clock::now();
+    FrameStats last_;
+    double lastReflowMs_ = -1.0;
+    bool pendingFull_ = false;
+    Clock::time_point lastReflow_ = Clock::now();
+    std::string hoverHref_;
+    std::vector<double> history_;
+    bool searching_ = false;
+    bool dragging_ = false;            // 本文で選択している
+    bool uiPress_ = false;             // UI の上でボタンを押している
+    float mouseX_ = -1.0f, mouseY_ = -1.0f;   // UI の論理 px
+    float downX_ = 0.0f, downY_ = 0.0f;       // 本文で押した位置（ピクセル）
+    std::string downHref_;
+};
+
+// ------------------------------------------------------------------------------
+
+void App::init(bool hidden) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
+    g_openEvent = SDL_RegisterEvents(1);
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (hidden) flags |= SDL_WINDOW_HIDDEN;
+    win_ = SDL_CreateWindow("mdyomu", opt_.viewW, opt_.viewH, flags);
+    if (!win_) throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());
+    SDL_SetWindowMinimumSize(win_, 560, 360);
+    ren_ = SDL_CreateRenderer(win_, nullptr);
+    if (!ren_) throw std::runtime_error(std::string("SDL_CreateRenderer: ") + SDL_GetError());
+    SDL_SetRenderVSync(ren_, 1);
+    SDL_Log("mdyomu: renderer %s", SDL_GetRendererName(ren_));
+    hand_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+    ibeam_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+    arrow_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+    tiles_ = std::make_unique<TileCache>();
+    ui_ = std::make_unique<UiLayer>(ren_, opt_.uiPackage, opt_.uiFonts);
+}
+
+void App::shutdown() {
+    tiles_.reset();
+    ui_.reset();   // UI のテクスチャを renderer より先に捨てる
+    if (docTex_) SDL_DestroyTexture(docTex_);
+    docTex_ = nullptr;
+    if (hand_) SDL_DestroyCursor(hand_);
+    if (ibeam_) SDL_DestroyCursor(ibeam_);
+    if (arrow_) SDL_DestroyCursor(arrow_);
+    hand_ = ibeam_ = arrow_ = nullptr;
+    if (ren_) SDL_DestroyRenderer(ren_);
+    ren_ = nullptr;
+    if (win_) {
+        SDL_DestroyWindow(win_);
+        win_ = nullptr;
+        SDL_Quit();
+    }
+}
+
+// ------------------------------------------------------------------------------
+// 文書
+
+void App::open(const std::string& path) {
+    try {
+        if (tiles_) tiles_->idle();
+        LoadOptions next = lo_;
+        if (v_.reflow && v_.width > 0) {
+            next.widthPt = 0.0f;
+            next.pageWidthPt = v_.width / v_.scale();
+        }
+        const auto t0 = Clock::now();
+        Document nd = loadDocument(path, next);
+        lastReflowMs_ = msSince(t0);
+        doc_ = std::move(nd);
+        lo_ = next;
+        v_.scrollY = v_.scrollX = 0.0;
+        v_.clamp(doc_);
+        marks_.clear();
+        history_.clear();
+        pendingFull_ = false;
+        if (!marks_.query.empty()) runSearch(false);
+        SDL_SetWindowTitle(win_, ("mdyomu — " + doc_.fileName()).c_str());
+    } catch (const std::exception& ex) {
+        logError(std::string("mdyomu: ") + ex.what());
+    }
+    docDirty_ = true;
+    touch();
+}
+
+void App::relayout(const LoadOptions& next, int kind) {
+    if (!doc_.view) return;
+    try {
+        tiles_->idle();   // 組む間はワーカーにフォントを使わせない
+        const view::ScrollAnchor keep = view::scrollAnchorAt(doc_.view->doc, v_.scrollY);
+        const size_t blocksBefore = doc_.blocks;
+        const auto t0 = Clock::now();
+        if (kind == 0) {
+            Document nd = loadDocument(doc_.path, next);
+            doc_ = std::move(nd);
+        } else if (kind == 1) {
+            relayoutFull(doc_, next);
+        } else {
+            const double h = v_.height / v_.scale();
+            relayoutVisible(doc_, next, v_.scrollY - h, v_.scrollY + 2.0 * h);
+        }
+        lastReflowMs_ = msSince(t0);
+        lo_ = next;
+        if (const auto y = view::resolveScrollAnchor(doc_.view->doc, keep)) v_.scrollY = *y;
+        v_.clamp(doc_);
+        history_.clear();
+        // 位置（ブロック・段落・文字）は幅に依らないので、ブロックの並びが同じなら選択と検索の当たりはそのまま
+        if (kind == 0 || doc_.blocks != blocksBefore) {
+            marks_.selA.reset();
+            marks_.selB.reset();
+            if (!marks_.query.empty()) runSearch(false);
+        }
+        pendingFull_ = kind == 2;
+        lastReflow_ = Clock::now();
+        docDirty_ = true;
+        touch();
+    } catch (const std::exception& ex) {
+        logError(std::string("mdyomu: ") + ex.what());
+    }
+}
+
+void App::checkReflow() {
+    if (!v_.reflow || !doc_.view) return;
+    const float want = v_.width / v_.scale();
+    if (std::abs(want - doc_.pageWidth) <= 0.5f) return;
+    LoadOptions next = lo_;
+    next.widthPt = 0.0f;
+    next.pageWidthPt = want;
+    relayout(next, 2);
+}
+
+void App::openLink(const std::string& href) {
+    if (!href.empty() && href[0] == '#') {
+        if (const auto y = view::anchorPosition(doc_.view->doc, href)) {
+            history_.push_back(v_.scrollY);
+            v_.scrollY = *y - 12.0;
+            v_.clamp(doc_);
+            docDirty_ = true;
+        } else {
+            logError("mdyomu: 文書内に無いリンク先: " + href);
+        }
+    } else if (!href.empty()) {
+        SDL_OpenURL(href.c_str());
+    }
+}
+
+void App::runSearch(bool keepCurrent) {
+    if (!doc_.view) return;
+    const view::TextPos from = keepCurrent && !marks_.hits.empty()
+                                   ? marks_.hits[marks_.current].start
+                                   : view::TextPos{view::blockAt(doc_.view->doc, v_.scrollY), 0, 0};
+    marks_.hits = view::findText(doc_.view->doc, marks_.query);
+    marks_.current = 0;
+    for (size_t i = 0; i < marks_.hits.size(); ++i) {
+        if (!(marks_.hits[i].start < from)) {
+            marks_.current = i;
+            break;
+        }
+    }
+    revealHit(v_, doc_, marks_);
+    docDirty_ = true;
+}
+
+void App::stepSearch(bool back) {
+    if (marks_.hits.empty()) return;
+    const size_t n = marks_.hits.size();
+    marks_.current = back ? (marks_.current + n - 1) % n : (marks_.current + 1) % n;
+    revealHit(v_, doc_, marks_);
+    docDirty_ = true;
+}
+
+void App::copySelection() {
+    if (!marks_.hasSelection()) return;
+    const std::u16string t = view::selectedText(doc_.view->doc, *marks_.selA, *marks_.selB);
+    SDL_SetClipboardText(text::utf16ToUtf8(t).c_str());
+}
+
+// ------------------------------------------------------------------------------
+// 表示
+
+void App::updateSize() {
+    int pw = 0, ph = 0;
+    SDL_GetWindowSizeInPixels(win_, &pw, &ph);
+    pixelDensity_ = SDL_GetWindowPixelDensity(win_);
+    if (pixelDensity_ <= 0.0f) pixelDensity_ = 1.0f;
+    // UI と本文の倍率は表示の倍率（Windows の 200% 表示、macOS の Retina とも。= 画素密度 × 内容の倍率）
+    v_.density = SDL_GetWindowDisplayScale(win_);
+    if (v_.density <= 0.0f) v_.density = 1.0f;
+    winW_ = static_cast<int>(std::lround(pw / v_.density));
+    winH_ = static_cast<int>(std::lround(ph / v_.density));
+    areaTop_ = std::round(kTopBar * v_.density);
+    const int areaBottom = static_cast<int>(std::round(kBottomBar * v_.density));
+    v_.width = std::max(1, pw);
+    v_.height = std::max(1, ph - static_cast<int>(areaTop_) - areaBottom);
+    if (!docTex_ || docTexW_ != v_.width || docTexH_ != v_.height) {
+        if (docTex_) SDL_DestroyTexture(docTex_);
+        docTex_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, v_.width, v_.height);
+        docTexW_ = v_.width;
+        docTexH_ = v_.height;
+    }
+    if (doc_.view) v_.clamp(doc_);
+    docDirty_ = true;
+    touch();
+}
+
+void App::setZoom(float z, float anchorX, float anchorY) {
+    if (!doc_.view) return;
+    const double docY = v_.scrollY + anchorY / v_.scale();
+    const double docX = (anchorX - v_.dx(doc_)) / v_.scale();
+    v_.zoom = std::clamp(z, 0.1f, 8.0f);
+    v_.scrollY = docY - anchorY / v_.scale();
+    v_.scrollX = docX - anchorX / v_.scale();
+    v_.clamp(doc_);
+    docDirty_ = true;
+    touch();
+}
+
+void App::scrollBy(double px, double pxX) {
+    if (!doc_.view) return;
+    v_.scrollY += px / v_.scale();
+    v_.scrollX += pxX / v_.scale();
+    v_.clamp(doc_);
+    docDirty_ = true;
+}
+
+Point App::toDoc(float px, float py) const {
+    return Point{(px - v_.dx(doc_)) / v_.scale(),
+                 static_cast<Pt>((static_cast<double>(v_.devTop()) + (py - areaTop_)) / v_.scale())};
+}
+
+bool App::inDocArea(float x, float y) const {
+    (void)x;
+    return y >= kTopBar && y < winH_ - kBottomBar;
+}
+
+void App::composeDocument() {
+    if (doc_.view) {
+        tiles_->setParams(doc_.view, v_.width, v_.scale(), v_.dx(doc_));
+        last_ = tiles_->compose(v_.devTop(), v_.height, buf_);
+        drawMarks(buf_, v_, doc_, marks_);
+    } else {
+        buf_.assign(static_cast<size_t>(v_.width) * v_.height, 0xFFF0F0F0u);
+    }
+    SDL_UpdateTexture(docTex_, nullptr, buf_.data(), v_.width * 4);
+    docDirty_ = false;
+}
+
+json App::uiState() const {
+    std::string status;
+    if (searching_ || !marks_.query.empty()) {
+        status = "検索: " + text::utf16ToUtf8(marks_.query) + (searching_ ? "▏" : "") + " — " +
+                 (marks_.hits.empty() ? std::string("当たり無し")
+                                      : std::to_string(marks_.current + 1) + " / " + std::to_string(marks_.hits.size()));
+    } else if (!hoverHref_.empty()) {
+        status = hoverHref_;
+    } else if (lastReflowMs_ >= 0.0) {
+        char b[128];
+        std::snprintf(b, sizeof(b), "%s %.0f ms", doc_.interim ? "見えている所を組み直し" : "組版", lastReflowMs_);
+        status = b;
+    }
+    int progress = 0;
+    if (doc_.view) {
+        const double maxY = v_.maxScrollY(doc_);
+        progress = maxY > 0.0 ? static_cast<int>(std::lround(v_.scrollY / maxY * 100.0)) : 100;
+    }
+    return json{{"width", winW_},
+                {"height", winH_},
+                {"top", kTopBar},
+                {"bottom", kBottomBar},
+                {"title", doc_.view ? doc_.fileName() : std::string("（ファイルを開いてください）")},
+                {"zoom", static_cast<int>(std::lround(v_.zoom * 100.0f))},
+                {"reflow", v_.reflow},
+                {"canBack", !history_.empty()},
+                {"progress", progress},
+                {"status", status}};
+}
+
+void App::handleCommand(const json& c) {
+    const std::string type = c.value("type", "");
+    if (debug_) SDL_Log("mdyomu: command %s", c.dump().c_str());
+    if (type == "open") {
+        static const SDL_DialogFileFilter filters[] = {{"Markdown", "md;markdown;txt"}, {"すべて", "*"}};
+        SDL_ShowOpenFileDialog(&onOpenDialog, nullptr, win_, filters, 2, nullptr, false);
+    } else if (type == "reload") {
+        relayout(lo_, 0);
+    } else if (type == "back") {
+        if (!history_.empty()) {
+            v_.scrollY = history_.back();
+            history_.pop_back();
+            v_.clamp(doc_);
+            docDirty_ = true;
+        }
+    } else if (type == "zoom") {
+        const int step = c.value("step", 0);
+        const float z = step > 0 ? v_.zoom * 1.25f : step < 0 ? v_.zoom / 1.25f : 1.0f;
+        setZoom(z, v_.width * 0.5f, 0.0f);
+    } else if (type == "reflow") {
+        v_.reflow = !v_.reflow;
+        if (!v_.reflow) {
+            LoadOptions next = lo_;
+            next.pageWidthPt = 0.0f;
+            relayout(next, 1);
+        }
+        docDirty_ = true;
+    }
+    touch();
+}
+
+void App::frame() {
+    if (docDirty_) {
+        checkReflow();
+        composeDocument();
+    }
+    // UI: 状態を送って 1 フレーム進め、届いた操作を処理する
+    if (ui_->setState(uiState())) touch();
+    const bool docPointer = dragging_ || (!uiPress_ && inDocArea(mouseX_, mouseY_));
+    ui_->setPointer(docPointer ? -1.0f : mouseX_, docPointer ? -1.0f : mouseY_, uiPress_);
+    ui_->tick();
+    json cmd;
+    while (ui_->receive(cmd)) handleCommand(cmd);
+    if (docDirty_) {
+        checkReflow();
+        composeDocument();
+        ui_->setState(uiState());
+    }
+
+    SDL_SetRenderDrawColor(ren_, 0xE2, 0xE8, 0xF0, 0xFF);
+    SDL_RenderClear(ren_);
+    const SDL_FRect dst{0.0f, areaTop_, static_cast<float>(v_.width), static_cast<float>(v_.height)};
+    SDL_RenderTexture(ren_, docTex_, nullptr, &dst);
+    ui_->draw(v_.density);
+    SDL_RenderPresent(ren_);
+}
+
+void App::handleEvent(const SDL_Event& e) {
+    if (e.type == g_openEvent) {
+        auto* path = static_cast<std::string*>(e.user.data1);
+        open(*path);
+        delete path;
+        return;
+    }
+    switch (e.type) {
+    case SDL_EVENT_QUIT: running_ = false; break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: updateSize(); break;
+    case SDL_EVENT_WINDOW_EXPOSED: touch(); break;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        mouseX_ = mouseY_ = -1.0f;
+        touch();
+        break;
+    case SDL_EVENT_DROP_FILE:
+        if (e.drop.data) open(e.drop.data);
+        break;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        touch();
+        if (!inDocArea(uiX(e.wheel.mouse_x), uiX(e.wheel.mouse_y))) {
+            ui_->addScroll(-e.wheel.x * 40.0f, -e.wheel.y * 40.0f);
+            break;
+        }
+        const SDL_Keymod mod = SDL_GetModState();
+        if (mod & SDL_KMOD_CTRL) {
+            setZoom(v_.zoom * std::pow(1.1f, e.wheel.y), e.wheel.mouse_x * pixelDensity_,
+                    e.wheel.mouse_y * pixelDensity_ - areaTop_);
+        } else if (mod & SDL_KMOD_SHIFT) {
+            scrollBy(0.0, -e.wheel.y * 120.0 * v_.density);
+        } else {
+            scrollBy(-e.wheel.y * 120.0 * v_.density, e.wheel.x * 120.0 * v_.density);
+        }
+        if (dragging_ && doc_.view) {
+            if (const auto p = view::hitText(doc_.view->doc, toDoc(mouseX_ * v_.density, mouseY_ * v_.density))) {
+                marks_.selB = p;
+            }
+        }
+        break;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        if (e.button.button != SDL_BUTTON_LEFT) break;
+        mouseX_ = uiX(e.button.x);
+        mouseY_ = uiX(e.button.y);
+        if (debug_) SDL_Log("mdyomu: down %.1f,%.1f -> ui %.1f,%.1f", e.button.x, e.button.y, mouseX_, mouseY_);
+        touch();
+        if (!inDocArea(mouseX_, mouseY_) || !doc_.view) {
+            uiPress_ = true;
+            break;
+        }
+        downX_ = e.button.x * pixelDensity_;
+        downY_ = e.button.y * pixelDensity_;
+        const Point p = toDoc(downX_, downY_);
+        const auto link = view::linkAt(doc_.view->doc, p);
+        downHref_ = link ? link->href : std::string();
+        const auto pos = view::hitText(doc_.view->doc, p);
+        if ((SDL_GetModState() & SDL_KMOD_SHIFT) && marks_.selA) {
+            marks_.selB = pos;   // Shift+クリックで選択を広げる
+        } else {
+            marks_.selA = pos;
+            marks_.selB = pos;
+        }
+        dragging_ = true;
+        docDirty_ = true;
+        break;
+    }
+    case SDL_EVENT_MOUSE_MOTION: {
+        mouseX_ = uiX(e.motion.x);
+        mouseY_ = uiX(e.motion.y);
+        const float mx = e.motion.x * pixelDensity_, my = e.motion.y * pixelDensity_;
+        if (dragging_) {
+            if (const auto pos = view::hitText(doc_.view->doc, toDoc(mx, my))) marks_.selB = pos;
+            // 本文の上下の端より外へ引いたらスクロールする
+            const float rel = my - areaTop_;
+            if (rel < 0.0f) scrollBy(rel);
+            else if (rel > v_.height) scrollBy(rel - v_.height);
+            docDirty_ = true;
+        } else if (!uiPress_ && inDocArea(mouseX_, mouseY_) && doc_.view) {
+            const auto link = view::linkAt(doc_.view->doc, toDoc(mx, my));
+            const std::string href = link ? link->href : std::string();
+            SDL_SetCursor(href.empty() ? ibeam_ : hand_);
+            if (href != hoverHref_) {
+                hoverHref_ = href;
+                touch();
+            }
+        } else {
+            SDL_SetCursor(arrow_);
+            if (!hoverHref_.empty()) hoverHref_.clear();
+            touch();   // UI のホバー
+        }
+        break;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (e.button.button != SDL_BUTTON_LEFT) break;
+        touch();
+        if (uiPress_) {
+            uiPress_ = false;
+            break;
+        }
+        if (!dragging_) break;
+        dragging_ = false;
+        const float ux = e.button.x * pixelDensity_, uy = e.button.y * pixelDensity_;
+        const bool moved = std::hypot(ux - downX_, uy - downY_) > 4.0f * v_.density;
+        if (!moved && !downHref_.empty()) {
+            marks_.selA.reset();
+            marks_.selB.reset();
+            openLink(downHref_);
+        }
+        docDirty_ = true;
+        break;
+    }
+    case SDL_EVENT_TEXT_INPUT:
+        if (!searching_) break;
+        marks_.query += text::utf8ToUtf16(e.text.text);
+        runSearch(false);
+        touch();
+        break;
+    case SDL_EVENT_KEY_DOWN: {
+        touch();
+        const SDL_Keycode k = e.key.key;
+        const SDL_Keymod mod = e.key.mod;
+        const bool ctrl = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (mod & SDL_KMOD_SHIFT) != 0;
+        const double page = v_.height * 0.9;
+        if (searching_) {
+            if (k == SDLK_ESCAPE) {
+                searching_ = false;
+                SDL_StopTextInput(win_);
+                marks_.query.clear();
+                marks_.hits.clear();
+                docDirty_ = true;
+                break;
+            }
+            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { stepSearch(shift); break; }
+            if (k == SDLK_BACKSPACE) {
+                if (!marks_.query.empty()) {
+                    marks_.query.pop_back();
+                    if (!marks_.query.empty() && marks_.query.back() >= 0xD800 && marks_.query.back() < 0xDC00) {
+                        marks_.query.pop_back();
+                    }
+                    runSearch(false);
+                }
+                break;
+            }
+        }
+        if (ctrl && k == SDLK_F) {
+            searching_ = true;
+            SDL_StartTextInput(win_);
+        } else if (ctrl && k == SDLK_O) {
+            handleCommand(json{{"type", "open"}});
+        } else if (k == SDLK_F3) {
+            stepSearch(shift);
+        } else if (ctrl && k == SDLK_C) {
+            copySelection();
+        } else if (ctrl && k == SDLK_A && doc_.view) {
+            marks_.selA = view::documentStart(doc_.view->doc);
+            marks_.selB = view::documentEnd(doc_.view->doc);
+            docDirty_ = true;
+        } else if (searching_) {
+            // 打った文字は SDL_EVENT_TEXT_INPUT で受ける
+        } else if (k == SDLK_ESCAPE) {
+            if (marks_.hasSelection()) {
+                marks_.selA.reset();
+                marks_.selB.reset();
+                docDirty_ = true;
+            }
+        } else if (ctrl && k == SDLK_Q) {
+            running_ = false;
+        } else if (k == SDLK_BACKSPACE || ((mod & SDL_KMOD_ALT) && k == SDLK_LEFT)) {
+            handleCommand(json{{"type", "back"}});
+        } else if (k == SDLK_DOWN) scrollBy(60.0 * v_.density);
+        else if (k == SDLK_UP) scrollBy(-60.0 * v_.density);
+        else if (k == SDLK_RIGHT) scrollBy(0.0, 60.0 * v_.density);
+        else if (k == SDLK_LEFT) scrollBy(0.0, -60.0 * v_.density);
+        else if (k == SDLK_PAGEDOWN || k == SDLK_SPACE) scrollBy(page);
+        else if (k == SDLK_PAGEUP) scrollBy(-page);
+        else if (k == SDLK_HOME) { v_.scrollY = 0.0; docDirty_ = true; }
+        else if (k == SDLK_END && doc_.view) { v_.scrollY = v_.maxScrollY(doc_); docDirty_ = true; }
+        else if (k == SDLK_EQUALS || k == SDLK_PLUS || k == SDLK_KP_PLUS) handleCommand(json{{"type", "zoom"}, {"step", 1}});
+        else if (k == SDLK_MINUS || k == SDLK_KP_MINUS) handleCommand(json{{"type", "zoom"}, {"step", -1}});
+        else if (k == SDLK_0 || k == SDLK_KP_0) handleCommand(json{{"type", "zoom"}, {"step", 0}});
+        else if (k == SDLK_M) handleCommand(json{{"type", "reflow"}});
+        else if (k == SDLK_F5 || (ctrl && k == SDLK_R)) handleCommand(json{{"type", "reload"}});
+        break;
+    }
+    default: break;
+    }
+}
+
+bool App::saveSnapshot(const std::string& path) {
+    SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr);
+    if (!s) return false;
+    SDL_Surface* c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888);
+    SDL_DestroySurface(s);
+    if (!c) return false;
+    backend::Bitmap bmp;
+    bmp.width = c->w;
+    bmp.height = c->h;
+    bmp.argb.resize(static_cast<size_t>(c->w) * c->h);
+    for (int y = 0; y < c->h; ++y) {
+        std::memcpy(bmp.argb.data() + static_cast<size_t>(y) * c->w, static_cast<const uint8_t*>(c->pixels) + y * c->pitch,
+                    static_cast<size_t>(c->w) * 4);
+    }
+    SDL_DestroySurface(c);
+    return backend::savePng(bmp, path);
+}
+
+int App::run() {
+    const bool snapshot = !opt_.snapshot.empty();
+    v_.zoom = opt_.zoom;
+    v_.reflow = opt_.reflow;
+    init(snapshot);
+    updateSize();
+    if (!opt_.input.empty()) open(opt_.input);
+    if (!opt_.find.empty()) {
+        marks_.query = text::utf8ToUtf16(opt_.find);
+        runSearch(false);
+    }
+
+    if (snapshot) {
+        if (doc_.view && opt_.scroll > 0.0) {
+            v_.scrollY = opt_.scroll;
+            v_.clamp(doc_);
+            docDirty_ = true;
+        }
+        // UI が状態を受けて組み上がるまで何フレームか回す
+        for (int i = 0; i < 10; ++i) frame();
+        if (!saveSnapshot(opt_.snapshot)) throw std::runtime_error("cannot write " + opt_.snapshot);
+        std::printf("%s\n", opt_.snapshot.c_str());
+        return 0;
+    }
+
+    while (running_) {
+        SDL_Event e;
+        if (docDirty_ || animating()) {
+            while (SDL_PollEvent(&e)) handleEvent(e);
+        } else if (pendingFull_) {
+            const double remaining = kSettleMs - msSince(lastReflow_);
+            if (remaining <= 0.0) {
+                relayout(lo_, 1);   // 落ち着いたので全文を組む
+                continue;
+            }
+            if (SDL_WaitEventTimeout(&e, static_cast<Sint32>(std::ceil(remaining)))) {
+                handleEvent(e);
+                while (SDL_PollEvent(&e)) handleEvent(e);
+            }
+        } else if (SDL_WaitEvent(&e)) {
+            handleEvent(e);
+            while (SDL_PollEvent(&e)) handleEvent(e);
+        }
+        if (!running_) break;
+        if (pendingFull_ && msSince(lastReflow_) >= kSettleMs) relayout(lo_, 1);   // 幅が落ち着いたので全文を組む
+        if (docDirty_ || animating()) frame();
+    }
+    return 0;
+}
+
+} // namespace
+
+int runApp(const AppOptions& options) {
+    App app(options);
+    return app.run();
+}
+
+} // namespace mdyomu

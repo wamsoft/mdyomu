@@ -1,0 +1,144 @@
+/**
+ * mdyomu — jtypeset で Markdown を組んで読むデスクトップ用ビューワー
+ *
+ *     mdyomu [options] [input.md]
+ *
+ * 窓での操作:
+ *  - ホイール・↑↓・PageUp/PageDown・Home/End でスクロール、Shift+ホイール・←→ で横スクロール（文書が窓より広いとき）
+ *  - Ctrl+ホイール・+/- で拡大縮小、0 で 100%。M でリフロー（窓の幅で組み直す）の切り替え
+ *  - リンクをクリックで開く（文書内・脚注は飛ぶ。Backspace / Alt+← で戻る）。ドラッグで選択、Ctrl+C で写す、Ctrl+A で全選択
+ *  - Ctrl+F で検索（Enter / F3 で次、Shift+Enter / Shift+F3 で前、Esc で閉じる）
+ *  - Ctrl+O で開く（ファイルを窓に落としても開く）、F5 / Ctrl+R で読み直す、Ctrl+Q で終わる
+ */
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include "app.hpp"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
+using namespace mdyomu;
+namespace fs = std::filesystem;
+
+namespace {
+
+const char* kUsage =
+    "usage: mdyomu [options] [input.md]\n"
+    "\n"
+    "  --set KEY=VALUE       設定を 1 つ上書きする（front matter と同じキー。複数可）\n"
+    "  --zoom Z              拡大率（1 = 96dpi 相当）\n"
+    "  --fixed               窓の幅で組み直さない（設定の幅で組んで画として拡大する）\n"
+    "  --find TEXT           検索して当たりを強調する\n"
+    "  --notes MODE          脚注の置き方: end（文末注。既定）/ section（節末注）/ none（置かない）\n"
+    "  --snapshot PNG        窓を出さずに 1 画面（UI 込み）を PNG にする\n"
+    "  --view WxH            --snapshot の窓の大きさ（ポイント。既定 1280x800）\n"
+    "  --scroll PT           --snapshot の表示位置（文書の上端からの pt）\n";
+
+/// data/（UI のパッケージとフォント）のあるフォルダを探す: 今のフォルダ、実行ファイルの場所とその親（ビルドフォルダから動かすとき）
+fs::path findRoot() {
+    std::vector<fs::path> candidates{fs::current_path()};
+    if (const char* base = SDL_GetBasePath()) {
+        fs::path p = fs::u8path(base);
+        for (int i = 0; i < 6 && !p.empty(); ++i) {
+            candidates.push_back(p);
+            const fs::path parent = p.parent_path();
+            if (parent == p) break;
+            p = parent;
+        }
+    }
+    for (const fs::path& c : candidates) {
+        std::error_code ec;
+        if (fs::exists(c / "data" / "mdyomu.pkb", ec)) return c;
+    }
+    throw std::runtime_error("data/mdyomu.pkb not found (run from the repository root or next to data/)");
+}
+
+int run(int argc, char** argv) {
+    AppOptions o;
+    // ビューワーではリンクを色付きの下線にし、URL を脚注に落とさない（--set で上書きできる）
+    o.load.overrides.set("links", typeset::md::Value::makeString("none"));
+    o.load.overrides.set("link_color", typeset::md::Value::makeString("#1a5fb4"));
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto need = [&](const char* name) -> std::string {
+            if (i + 1 >= argc) throw std::runtime_error(std::string(name) + " needs a value");
+            return argv[++i];
+        };
+        if (a == "-h" || a == "--help") {
+            std::fputs(kUsage, stdout);
+            return 0;
+        } else if (a == "--zoom") {
+            o.zoom = static_cast<float>(std::atof(need("--zoom").c_str()));
+        } else if (a == "--set") {
+            const std::string kv = need("--set");
+            const size_t eq = kv.find('=');
+            if (eq == std::string::npos || eq == 0) throw std::runtime_error("--set needs KEY=VALUE: " + kv);
+            o.load.overrides.set(kv.substr(0, eq), typeset::md::parseYamlScalar(kv.substr(eq + 1)));
+        } else if (a == "--notes") {
+            const std::string m = need("--notes");
+            if (m == "end") o.load.notes = typeset::page::NotePlacement::End;
+            else if (m == "section") o.load.notes = typeset::page::NotePlacement::Section;
+            else if (m == "none") o.load.notes = typeset::page::NotePlacement::None;
+            else throw std::runtime_error("--notes needs end, section or none");
+        } else if (a == "--fixed") {
+            o.reflow = false;
+        } else if (a == "--find") {
+            o.find = need("--find");
+        } else if (a == "--snapshot") {
+            o.snapshot = need("--snapshot");
+        } else if (a == "--view") {
+            const std::string s = need("--view");
+            if (std::sscanf(s.c_str(), "%dx%d", &o.viewW, &o.viewH) != 2) throw std::runtime_error("--view needs WxH");
+        } else if (a == "--scroll") {
+            o.scroll = std::atof(need("--scroll").c_str());
+        } else if (!a.empty() && a[0] == '-') {
+            throw std::runtime_error("unknown option: " + a);
+        } else {
+            o.input = a;
+        }
+    }
+
+    // 文書とスナップショットのパスは今のフォルダからの相対なので、フォルダを移る前に絶対パスにする
+    if (!o.input.empty()) o.input = pathString(fs::absolute(fs::u8path(o.input)));
+    if (!o.snapshot.empty()) o.snapshot = pathString(fs::absolute(fs::u8path(o.snapshot)));
+    // 本文のフォントは data/ からの相対で探す（Markdown 変換器の既定）ので、data/ のあるフォルダへ移る
+    const fs::path root = findRoot();
+    fs::current_path(root);
+    o.uiPackage = pathString(root / "data" / "mdyomu.pkb");
+    for (const char* f : {"data/NotoSansJP-Regular.otf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc",
+                          "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
+                          "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                          "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "data/Noto-COLRv1.ttf"}) {
+        o.uiFonts.push_back(f);
+    }
+    if (o.input.empty()) {
+        const fs::path welcome = root / "data" / "welcome.md";
+        std::error_code ec;
+        if (fs::exists(welcome, ec)) o.input = pathString(welcome);
+    }
+    return runApp(o);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+    try {
+        return run(argc, argv);
+    } catch (const std::exception& e) {
+        logError(std::string("mdyomu: ") + e.what());
+        return 1;
+    }
+}
