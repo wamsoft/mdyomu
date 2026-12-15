@@ -3,4 +3,24 @@
 jtypeset（縦書き・横書きの日本語組版）で Markdown を組んで読む、デスクトップ用のビューワー（Windows / macOS / Linux）。
 本文は jtypeset、まわりの UI（メニュー・フォルダの一覧・目次）は PocketJS（kzpocket）で作る。
 
-状態: 検討中。設計と段階は [検討.md](検討.md)。
+状態: 骨組み（K0）。設計・段階・進捗は [検討.md](検討.md)。
+
+## ビルド
+
+`VCPKG_ROOT` を設定しておく。依存（jtypeset・glyphware・kzpocket・PocketJS）は、隣（`../typeset` など）か
+`local.mk` で指定した checkout があればそれを、無ければ GitHub から取る。PocketJS の C SDK を作るのに bun と Rust（cargo）が要る。
+
+```bash
+make fontdata      # Noto フォント → data/
+make prebuild      # cmake --preset（local.mk の GLYPHWARE_DIR / KZPOCKET_DIR / POCKETJS_DIR / POCKET_SDK_DIR を渡す）
+make build
+make run ARGS=path/to/file.md
+make ui            # ui/ を直したら data/mdyomu.pkb を作り直す
+```
+
+## 操作
+
+- ホイール・↑↓・PageUp/PageDown・Home/End でスクロール、Ctrl+ホイール・＋/− で拡大縮小、0 で 100%
+- M でリフロー（窓の幅で組み直す）の切り替え、F5 / Ctrl+R で読み直す
+- リンクをクリックで開く（文書内は飛ぶ。Backspace で戻る）、ドラッグで選択、Ctrl+C で写す
+- Ctrl+F で検索（Enter / F3 で次、Esc で閉じる）、Ctrl+O で開く（ファイルを窓に落としても開く）

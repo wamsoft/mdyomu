@@ -1,0 +1,11 @@
+build/
+.vscode/
+.claude/
+local.mk
+CMakeUserPresets.json
+data/*.otf
+data/*.ttf
+ui/node_modules/
+ui/dist/
+snap*.png
+ui/.pocket/

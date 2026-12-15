@@ -1,0 +1,27 @@
+// 窓とメインループ: 本文（タイル）を帯の間に描き、その上にまわりの UI（PocketJS）を重ねる
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "document.hpp"
+
+namespace mdyomu {
+
+struct AppOptions {
+    std::string input;           ///< 開く文書（UTF-8）
+    LoadOptions load;
+    float zoom = 1.0f;
+    bool reflow = true;          ///< 窓の幅で組み直す
+    std::string find;            ///< 起動時に検索する文字列
+    std::string uiPackage;       ///< UI のパッケージ（.pkb）
+    std::vector<std::string> uiFonts;
+    // 窓を出さずに確かめる（隠した窓で描いて PNG にする）
+    std::string snapshot;
+    int viewW = 1280, viewH = 800;   ///< --snapshot の窓の大きさ（ポイント）
+    double scroll = 0.0;             ///< --snapshot の表示位置（文書の pt）
+};
+
+int runApp(const AppOptions& options);
+
+} // namespace mdyomu
