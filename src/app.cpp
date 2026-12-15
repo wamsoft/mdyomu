@@ -46,6 +46,7 @@ void postOpen(const char* const* files, Sint32 code) {
 }
 void SDLCALL onOpenDialog(void*, const char* const* files, int) { postOpen(files, 0); }
 void SDLCALL onFolderDialog(void*, const char* const* files, int) { postOpen(files, 1); }
+void SDLCALL onSaveDialog(void*, const char* const* files, int) { postOpen(files, 2); }
 
 /// 控えた位置の段落の文字列（段落の無いブロックなら空）
 std::u16string anchorText(const page::ContinuousDocument& d, const view::ScrollAnchor& a) {
@@ -115,6 +116,8 @@ private:
     void runSearch(bool keepCurrent);
     void stepSearch(bool back);
     void copySelection();
+    void savePdf(std::string path);
+    void fitPageWidth();                           // ページ表示でページが窓より広ければ幅に収まるまで縮める                // ページに組んで PDF に書き出す
     void applySettings(bool relayoutDoc);          // 設定（文字の大きさ・書体・配色・言語）を組版と表示に移す
     const char* T(const char* ja, const char* en) const { return lang_ == "en" ? en : ja; }   // UI の言語で選ぶ
 
@@ -268,6 +271,7 @@ void App::open(const std::string& path) {
         pendingFull_ = false;
         if (!marks_.query.empty()) runSearch(false);
         if (win_) SDL_SetWindowTitle(win_, ("mdyomu — " + doc_.fileName()).c_str());
+        fitPageWidth();
         docMtime_ = mtimeOf(doc_.path);
         lib_.addRecent(fs::u8path(doc_.path));
         lib_.save();
@@ -379,7 +383,7 @@ void App::relayout(const LoadOptions& next, int kind) {
 }
 
 void App::checkReflow() {
-    if (!v_.reflow || !doc_.view) return;
+    if (!v_.reflow || !doc_.view || doc_.paged) return;
     const float want = v_.width / v_.scale();
     if (std::abs(want - doc_.pageWidth) <= 0.5f) return;
     LoadOptions next = lo_;
@@ -575,6 +579,11 @@ json App::uiState() const {
         std::snprintf(b, sizeof(b), "%s %.0f ms", doc_.interim ? T("見えている所を組み直し", "Laid out visible part") : T("組版", "Layout"), lastReflowMs_);
         status = b;
     }
+    int pageNo = 0;
+    if (doc_.view && doc_.paged) {
+        pageNo = static_cast<int>(view::blockAt(doc_.view->doc, v_.scrollY + v_.height / v_.scale() * 0.3)) + 1;
+        pageNo = std::min(pageNo, doc_.pageCount);
+    }
     int progress = 0;
     if (doc_.view) {
         const double maxY = v_.maxScrollY(doc_);
@@ -602,6 +611,9 @@ json App::uiState() const {
                 {"lang", lang_},
                 {"theme", lib_.settings.theme},
                 {"settingsOpen", settingsOpen_},
+                {"paged", doc_.paged},
+                {"page", pageNo},
+                {"pages", doc_.pageCount},
                 {"settings", lib_.settings.toJson()}};
 }
 
@@ -655,6 +667,17 @@ void App::handleCommand(const json& c) {
         const int step = c.value("step", 0);
         const float z = step > 0 ? v_.zoom * 1.25f : step < 0 ? v_.zoom / 1.25f : 1.0f;
         setZoom(z, v_.width * 0.5f, 0.0f);
+    } else if (type == "view") {
+        lib_.settings.view = lib_.settings.view == "page" ? "scroll" : "page";
+        lib_.save();
+        applySettings(true);
+    } else if (type == "exportPdf") {
+        if (doc_.view) {
+            static const SDL_DialogFileFilter pdf[] = {{"PDF", "pdf"}};
+            fs::path def = fs::u8path(doc_.path);
+            def.replace_extension(".pdf");
+            SDL_ShowSaveFileDialog(&onSaveDialog, nullptr, win_, pdf, 1, pathString(def).c_str());
+        }
     } else if (type == "settings") {
         settingsOpen_ = c.contains("open") ? c.value("open", false) : !settingsOpen_;
         hoverHref_.clear();
@@ -667,6 +690,9 @@ void App::handleCommand(const json& c) {
         if (key == "lang" && v.is_string()) st.lang = v.get<std::string>();
         else if (key == "theme" && v.is_string()) st.theme = v.get<std::string>();
         else if (key == "font" && v.is_string()) { st.font = v.get<std::string>(); doc = true; }
+        else if (key == "view" && v.is_string()) { st.view = v.get<std::string>(); doc = true; }
+        else if (key == "writing" && v.is_string()) { st.writing = v.get<std::string>(); doc = true; }
+        else if (key == "paper" && v.is_string()) { st.paper = v.get<std::string>(); doc = true; }
         else if (key == "size" && v.is_number()) { st.size = v.get<double>(); doc = true; }
         else if (key == "lineHeight" && v.is_number()) { st.lineHeight = v.get<double>(); doc = true; }
         st.fromJson(st.toJson());   // 範囲外・知らない値を戻す
@@ -714,6 +740,7 @@ void App::handleEvent(const SDL_Event& e) {
     if (e.type == g_openEvent) {
         auto* path = static_cast<std::string*>(e.user.data1);
         if (e.user.code == 1) openFolder(*path);
+        else if (e.user.code == 2) savePdf(*path);
         else open(*path);
         delete path;
         return;
@@ -960,8 +987,40 @@ void App::applySettings(bool relayoutDoc) {
         ov.set("font_body", list);
     }
     lo_.overrides = ov;
+    // ページ表示: 判型のページを縦に並べる。書字方向と判型はページ表示のときだけ効かせる（連続表示は横組み 1 段）
+    lo_.paged = st.view == "page";
+    md::Value pov = md::Value::makeMap();
+    if (st.writing != "auto") pov.set("writing", md::Value::makeString(st.writing));
+    if (st.paper != "auto") pov.set("paper", md::Value::makeString(st.paper));
+    lo_.pageOverrides = pov;
+    if (tiles_) tiles_->setDesk(lo_.paged ? 0xFFC4C9D0u : 0xFFFFFFFFu);
+    const bool wasPaged = doc_.paged;
     if (relayoutDoc && doc_.view) relayout(lo_, 0);
+    if (lo_.paged && !wasPaged) fitPageWidth();
     docDirty_ = true;
+    touch();
+}
+
+void App::fitPageWidth() {
+    if (!doc_.view || !doc_.paged || v_.width <= 0) return;
+    const float need = doc_.pageWidth * v_.scale();
+    if (need > v_.width) setZoom(v_.zoom * v_.width / need, 0.0f, 0.0f);
+}
+
+void App::savePdf(std::string path) {
+    if (!doc_.view || path.empty()) return;
+    if (fs::u8path(path).extension().empty()) path += ".pdf";
+    const auto t0 = Clock::now();
+    const std::string err = exportPdf(doc_.path, lo_, path);
+    if (err.empty()) {
+        char b[64];
+        std::snprintf(b, sizeof(b), " (%.0f ms)", msSince(t0));
+        notice_ = T("PDF に書き出しました: ", "Exported PDF: ") + pathString(fs::u8path(path).filename()) + b;
+    } else {
+        logError("mdyomu: " + err);
+        notice_ = T("PDF に書き出せませんでした: ", "Could not export PDF: ") + err;
+    }
+    noticeUntil_ = Clock::now() + std::chrono::seconds(5);
     touch();
 }
 
@@ -985,6 +1044,7 @@ int App::run() {
     }
     if (!opt_.lang.empty()) lib_.settings.lang = opt_.lang;
     if (!opt_.theme.empty()) lib_.settings.theme = opt_.theme;
+    if (opt_.page) lib_.settings.view = "page";
     baseOverrides_ = opt_.load.overrides;
     applySettings(false);
     // 既定の文書（ようこそ）は UI の言語に合わせる

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <stdexcept>
 
+#include "typeset/backend/pdf_writer.hpp"
 #include "typeset/view/document_text.hpp"
 
 namespace mdyomu {
@@ -65,10 +66,87 @@ void setLayout(Document& d, page::ContinuousDocument doc, float lineLength, bool
     d.view = std::move(vd);
 }
 
+/// dl から見出しのしおりを集める（Group の中も。変形は平行移動だけ足す）
+void collectBookmarks(const std::vector<dl::Item>& items, float ox, float oy, std::vector<dl::Bookmark>& out) {
+    for (const dl::Item& it : items) {
+        if (const auto* bm = std::get_if<dl::Bookmark>(&it)) {
+            dl::Bookmark b = *bm;
+            b.pos.x += ox;
+            b.pos.y += oy;
+            out.push_back(std::move(b));
+        } else if (const auto* g = std::get_if<dl::Group>(&it)) {
+            collectBookmarks(g->children, ox + g->xform.dx, oy + g->xform.dy, out);
+        }
+    }
+}
+
+/**
+ * ページに組み、ページを縦に並べた 1 つの連続文書にする（ページ 1 つ = ブロック 1 つ）。ブロックは上と左右に kPageGap の
+ * 机を取り、紙（白の矩形）の上にページの dl を平行移動して載せる。段落の原点も同じだけずらすので、選択・検索・リンクは
+ * 連続モードと同じ仕組みで動く。見出しはページのしおり（dl::Bookmark）から作り、"heading:N" の行き先を足す
+ */
+void layoutPaged(Document& d) {
+    const auto t0 = Clock::now();
+    std::vector<page::Page> pages = d.conv->layout();
+    d.layoutMs = msSince(t0);
+    page::ContinuousDocument doc;
+    float maxW = 0.0f;
+    for (const page::Page& p : pages) maxW = std::max(maxW, p.dl.page.w);
+    const float docW = maxW + 2.0f * kPageGap;
+    double pos = 0.0;
+    size_t headingNo = 0;
+    for (size_t i = 0; i < pages.size(); ++i) {
+        page::Page& pg = pages[i];
+        const float pw = pg.dl.page.w, ph = pg.dl.page.h;
+        const float ox = (docW - pw) * 0.5f, oy = kPageGap;
+        page::BlockResult b;
+        b.kind = page::BlockResult::Kind::Block;
+        b.blockIndex = i;
+        b.top = pos;
+        b.height = ph + kPageGap + (i + 1 == pages.size() ? kPageGap : 0.0f);
+        b.dl.page = Size{docW, b.height};
+        b.dl.addRect(Rect{ox, oy, pw, ph}, Color::rgb(255, 255, 255));   // 紙
+        std::vector<dl::Bookmark> marks;
+        collectBookmarks(pg.dl.items, 0.0f, 0.0f, marks);
+        dl::Group g;
+        g.xform = Matrix::translation(ox, oy);
+        g.children = std::move(pg.dl.items);
+        b.dl.items.push_back(std::move(g));
+        for (page::PlacedParagraph pp : pg.paragraphs) {
+            pp.origin.x += ox;
+            pp.origin.y += oy;
+            b.paragraphs.push_back(std::move(pp));
+        }
+        for (const dl::Bookmark& m : marks) {
+            doc.headings.push_back(page::ContinuousHeading{m.title, m.level, i});
+            b.anchors.push_back(page::Anchor{"heading:" + std::to_string(headingNo++), oy + m.pos.y});
+        }
+        pos += b.height;
+        doc.blocks.push_back(std::move(b));
+    }
+    doc.height = pos;
+    doc.pageSize = Size{docW, static_cast<Pt>(pos)};
+    d.paged = true;
+    d.pageCount = static_cast<int>(pages.size());
+    setLayout(d, std::move(doc), maxW, false);
+}
+
 } // namespace
+
+md::Value effectiveOverrides(const LoadOptions& lo) {
+    md::Value ov = lo.overrides;
+    if (lo.paged && lo.pageOverrides.isMap()) {
+        for (const auto& [k, v] : lo.pageOverrides.map) ov.set(k, v);
+    }
+    return ov;
+}
 
 /// 全文を組み直す（幅を変えたとき。シェイピングはキャッシュから）
 void relayoutFull(Document& d, const LoadOptions& lo) {
+    if (d.paged) {
+        layoutPaged(d);   // ページは判型の大きさで組むので、窓の幅には従わない
+        return;
+    }
     const page::PageMaster master = masterFor(d.baseMaster, lo);
     page::ContinuousOptions co;
     co.notes = lo.notes;
@@ -84,6 +162,7 @@ void relayoutFull(Document& d, const LoadOptions& lo) {
  * 全文を組み直すまでのつなぎ。組んだ時間（ms）を返す
  */
 double relayoutVisible(Document& d, const LoadOptions& lo, double y0, double y1) {
+    if (d.paged) return 0.0;
     const page::ContinuousDocument& old = d.view->doc;
     const page::PageMaster master = masterFor(d.baseMaster, lo);
     const float newLine = master.size.w - master.margin.inner - master.margin.outer;
@@ -148,17 +227,50 @@ Document loadDocument(const std::string& path, const LoadOptions& lo) {
     const auto abs = std::filesystem::u8path(d.path);
 
     auto t0 = Clock::now();
-    d.conv = std::make_shared<md::Converter>(md::Options{}, pathString(abs.parent_path()), lo.overrides);
+    d.conv = std::make_shared<md::Converter>(md::Options{}, pathString(abs.parent_path()), effectiveOverrides(lo));
     d.conv->convert(md);
     d.convertMs = msSince(t0);
     for (const std::string& w : d.conv->warnings()) logError("mdyomu: warning: " + w);
 
     d.baseMaster = d.conv->pageSequence().master;
-    if (d.baseMaster.writingMode != WritingMode::HorizontalTb) logError("mdyomu: 縦組みはまだ扱わないので横組みで組みます");
-    if (d.baseMaster.columns != 1) logError("mdyomu: 段組はまだ扱わないので 1 段で組みます");
+    if (lo.paged) {
+        layoutPaged(d);
+        return d;
+    }
+    // 連続モードは横組み 1 段だけ（縦組み・段組の文書はページ表示で見る）
+    if (d.baseMaster.writingMode != WritingMode::HorizontalTb) logError("mdyomu: 縦組みはページ表示で組みます。連続表示は横組みで組みます");
+    if (d.baseMaster.columns != 1) logError("mdyomu: 段組はページ表示で組みます。連続表示は 1 段で組みます");
     relayoutFull(d, lo);
 
     return d;
+}
+
+std::string exportPdf(const std::string& path, const LoadOptions& lo, const std::string& out) {
+    try {
+        LoadOptions plo = lo;
+        plo.paged = true;
+        md::Value ov = effectiveOverrides(plo);
+        // ビューワー向けの既定（リンクの URL を脚注に落とさない・色を付ける）は外して、文書の設定のまま PDF にする
+        auto& m = ov.map;
+        m.erase(std::remove_if(m.begin(), m.end(), [](const auto& kv) { return kv.first == "links" || kv.first == "link_color"; }),
+                m.end());
+        std::string md;
+        if (!md::readFileBytes(path, md)) return "cannot read " + path;
+        const auto abs = std::filesystem::absolute(std::filesystem::u8path(path));
+        md::Converter conv(md::Options{}, pathString(abs.parent_path()), ov);
+        conv.convert(md);
+        const std::vector<page::Page> pages = conv.layout();
+        backend::PdfWriter w;
+        if (!conv.options().title.empty()) w.setTitle(conv.options().title);
+        if (!conv.options().author.empty()) w.setAuthor(conv.options().author);
+        w.setCreator("mdyomu");
+        for (const page::Page& p : pages) w.addPage(p.dl);
+        for (const std::string& s : w.warnings()) logError("mdyomu: pdf: " + s);
+        if (!w.save(out)) return "cannot write " + out;
+        return {};
+    } catch (const std::exception& ex) {
+        return ex.what();
+    }
 }
 
 

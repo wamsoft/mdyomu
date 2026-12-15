@@ -28,7 +28,11 @@ struct LoadOptions {
     float widthPt = 0.0f;       ///< 組む行長（0 = 判型の版面幅）
     float pageWidthPt = 0.0f;   ///< 判型の幅を置き換える（窓の幅に組み直す、リフロー）
     typeset::page::NotePlacement notes = typeset::page::NotePlacement::End;
+    bool paged = false;         ///< ページ単位で組む（判型のページを縦に並べる。縦書き・段組もこちら）
+    typeset::md::Value pageOverrides = typeset::md::Value::makeMap();   ///< ページで組むときだけ足す設定（writing・paper）
 };
+
+constexpr float kPageGap = 16.0f;   ///< ページ表示のページの間（pt）
 
 struct Document {
     std::string path;                                  ///< 絶対パス（UTF-8）
@@ -38,7 +42,9 @@ struct Document {
     float pageWidth = 0.0f;
     float lineLength = 0.0f;                           ///< 版面の幅（pt）
     double contentHeight = 0.0;
-    bool interim = false;                              ///< 見えている所だけ組み直した途中の文書（ほかは推定の高さの空箱）
+    bool interim = false;
+    bool paged = false;                                ///< ページ単位で組んだ（ブロック 1 つ = 1 ページ）
+    int pageCount = 0;                              ///< 見えている所だけ組み直した途中の文書（ほかは推定の高さの空箱）
     size_t items = 0;
     size_t blocks = 0;
     double convertMs = 0.0;
@@ -56,5 +62,9 @@ void relayoutFull(Document& d, const LoadOptions& lo);
 double relayoutVisible(Document& d, const LoadOptions& lo, double y0, double y1);
 /// 読んで組む（path は UTF-8）
 Document loadDocument(const std::string& path, const LoadOptions& lo);
+/// 組むときの上書き（ページで組むなら pageOverrides も足す）
+typeset::md::Value effectiveOverrides(const LoadOptions& lo);
+/// ページに組んで PDF に書き出す（ページ表示の設定で）。失敗したら理由を返す
+std::string exportPdf(const std::string& path, const LoadOptions& lo, const std::string& out);
 
 } // namespace mdyomu
