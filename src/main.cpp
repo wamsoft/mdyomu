@@ -44,7 +44,8 @@ const char* kUsage =
     "  --lang LANG           UI の言語: auto / ja / en（既定は設定のまま、初回は OS に従う）\n"
     "  --theme THEME         配色: light / sepia / dark\n"
     "  --page                ページ単位で表示する（縦書き・段組もこちら）\n"
-    "  --spread              ページ表示を見開きにする（縦置きの判型のとき）\n"
+    "  --spread              ページ表示を見開きにする（縦置きの判型のとき。1 ページ目は単独）\n"
+    "  --spread-pair         見開きを 1 ページ目から組にする（1–2、3–4 …）\n"
     "  --export-pdf PDF      窓を出さずに PDF に書き出して終わる（ページ表示の設定で）\n"
     "  --notes MODE          脚注の置き方: end（文末注。既定）/ section（節末注）/ none（置かない）\n"
     "  --snapshot PNG        窓を出さずに 1 画面（UI 込み）を PNG にする\n"
@@ -88,9 +89,10 @@ int run(int argc, char** argv) {
             o.zoom = static_cast<float>(std::atof(need("--zoom").c_str()));
         } else if (a == "--page") {
             o.page = true;
-        } else if (a == "--spread") {
+        } else if (a == "--spread" || a == "--spread-pair") {
             o.page = true;
             o.spread = true;
+            o.spreadPair = a == "--spread-pair";
         } else if (a == "--export-pdf") {
             o.exportPdf = pathString(fs::absolute(fs::u8path(need("--export-pdf"))));
         } else if (a == "--lang") {

@@ -19,6 +19,7 @@ struct AppOptions {
     std::string theme;           ///< 配色（light / sepia / dark。空 = 設定のまま）
     bool page = false;           ///< ページ単位で表示する
     bool spread = false;         ///< 見開き
+    bool spreadPair = false;     ///< 見開きを 1 ページ目から組にする
     std::string exportPdf;       ///< 窓を出さずに PDF に書き出す
     bool welcome = false;        ///< input は既定の文書（ようこそ）。英語なら welcome.en.md に替える
     std::string uiPackage;       ///< UI のパッケージ（.pkb）
