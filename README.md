@@ -3,7 +3,7 @@
 jtypeset（縦書き・横書きの日本語組版）で Markdown を組んで読む、デスクトップ用のビューワー（Windows / macOS / Linux）。
 本文は jtypeset、まわりの UI（メニュー・フォルダの一覧・目次）は PocketJS（kzpocket）で作る。
 
-状態: 骨組み（K0）。設計・段階・進捗は [検討.md](検討.md)。
+状態: K2（目次）まで。設計・段階・進捗は [検討.md](検討.md)。
 
 ## ビルド
 
@@ -22,5 +22,6 @@ make ui            # ui/ を直したら data/mdyomu.pkb を作り直す
 
 - ホイール・↑↓・PageUp/PageDown・Home/End でスクロール、Ctrl+ホイール・＋/− で拡大縮小、0 で 100%
 - M でリフロー（窓の幅で組み直す）の切り替え、F5 / Ctrl+R で読み直す
-- リンクをクリックで開く（文書内は飛ぶ。Backspace で戻る）、ドラッグで選択、Ctrl+C で写す
+- 左の目次の項目を押すと飛ぶ。Ctrl+B で目次の出し入れ
+- リンクをクリックで開く（文書内は飛ぶ。Backspace / Alt+← で戻る、Alt+→ で進む）、ドラッグで選択、Ctrl+C で写す
 - Ctrl+F で検索（Enter / F3 で次、Esc で閉じる）、Ctrl+O で開く（ファイルを窓に落としても開く）
