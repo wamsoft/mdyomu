@@ -41,6 +41,8 @@ const char* kUsage =
     "  --zoom Z              拡大率（1 = 96dpi 相当）\n"
     "  --fixed               窓の幅で組み直さない（設定の幅で組んで画として拡大する）\n"
     "  --find TEXT           検索して当たりを強調する\n"
+    "  --lang LANG           UI の言語: auto / ja / en（既定は設定のまま、初回は OS に従う）\n"
+    "  --theme THEME         配色: light / sepia / dark\n"
     "  --notes MODE          脚注の置き方: end（文末注。既定）/ section（節末注）/ none（置かない）\n"
     "  --snapshot PNG        窓を出さずに 1 画面（UI 込み）を PNG にする\n"
     "  --view WxH            --snapshot の窓の大きさ（ポイント。既定 1280x800）\n"
@@ -81,6 +83,10 @@ int run(int argc, char** argv) {
             return 0;
         } else if (a == "--zoom") {
             o.zoom = static_cast<float>(std::atof(need("--zoom").c_str()));
+        } else if (a == "--lang") {
+            o.lang = need("--lang");
+        } else if (a == "--theme") {
+            o.theme = need("--theme");
         } else if (a == "--set") {
             const std::string kv = need("--set");
             const size_t eq = kv.find('=');
@@ -134,7 +140,10 @@ int run(int argc, char** argv) {
     if (o.input.empty() && o.folder.empty()) {
         const fs::path welcome = root / "data" / "welcome.md";
         std::error_code ec;
-        if (fs::exists(welcome, ec)) o.input = pathString(welcome);
+        if (fs::exists(welcome, ec)) {
+            o.input = pathString(welcome);
+            o.welcome = true;
+        }
     }
     return runApp(o);
 }

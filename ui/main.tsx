@@ -31,7 +31,13 @@ type State = {
   recent: RecentItem[];
   progress: number;   // 読んだ位置（%）
   status: string;     // 下の帯の右（組版の時間・リンク先など）
+  lang: string;       // UI の言語（"ja" / "en"）
+  theme: string;      // 配色（"light" / "sepia" / "dark"）
+  settingsOpen: boolean;
+  settings: Settings;
 };
+
+type Settings = { lang: string; theme: string; font: string; size: number; lineHeight: number };
 
 type Command =
   | { type: "open" }
@@ -45,14 +51,21 @@ type Command =
   | { type: "file"; index: number }
   | { type: "recent"; index: number }
   | { type: "zoom"; step: number }   // +1 / -1、0 で 100%
-  | { type: "reflow" };
+  | { type: "reflow" }
+  | { type: "settings"; open?: boolean }
+  | { type: "set"; key: string; value: string | number };
 
 const initial: State = {
   width: 1280, height: 800, top: 40, bottom: 26,
   title: "", zoom: 100, reflow: false, canBack: false, canForward: false,
   sidebar: true, sidebarWidth: 260, toc: [], current: -1, tab: "toc", folder: "", files: [], recent: [],
-  progress: 0, status: "",
+  progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false,
+  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0 },
 };
+
+// UI の言語（アプリが決めた lang に従う）
+const [lang, setLang] = createSignal("ja");
+const tr = (ja: string, en: string) => (lang() === "en" ? en : ja);
 
 function Button(props: { label: string; onPress: () => void }) {
   return (
@@ -71,7 +84,12 @@ const TAB_H = 32;      // 左の欄のタブの高さ
 const HEAD_H = 34;     // ファイルの欄の見出し（フォルダ名とボタン）の高さ
 
 // 一覧の行の見た目（クラスは文字列のまま書く: コンパイル時にスタイルへ変わる）
-function rowClass(current: boolean): string {
+function rowClass(current: boolean, dark: boolean): string {
+  if (dark) {
+    return current
+      ? "h-[26] shrink-0 flex-row items-center pr-2 overflow-hidden bg-sky-900 focus:bg-sky-800 active:bg-sky-700"
+      : "h-[26] shrink-0 flex-row items-center pr-2 overflow-hidden focus:bg-slate-700 active:bg-sky-900";
+  }
   return current
     ? "h-[26] shrink-0 flex-row items-center pr-2 overflow-hidden bg-sky-100 focus:bg-sky-200 active:bg-sky-300"
     : "h-[26] shrink-0 flex-row items-center pr-2 overflow-hidden focus:bg-slate-200 active:bg-sky-200";
@@ -113,28 +131,34 @@ function ListPane(props: {
   );
 }
 
-function TabButton(props: { label: string; active: boolean; onPress: () => void }) {
+function TabButton(props: { label: string; active: boolean; dark: boolean; onPress: () => void }) {
+  const cls = () => props.dark
+    ? (props.active
+      ? "flex-1 h-[32] items-center justify-center bg-slate-900 focus:bg-slate-800"
+      : "flex-1 h-[32] items-center justify-center bg-slate-800 focus:bg-slate-700 active:bg-slate-700")
+    : (props.active
+      ? "flex-1 h-[32] items-center justify-center bg-slate-50 focus:bg-slate-100"
+      : "flex-1 h-[32] items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-slate-300");
+  const textCls = () => props.dark
+    ? (props.active ? "text-sm text-slate-100 font-bold" : "text-sm text-slate-400")
+    : (props.active ? "text-sm text-slate-900 font-bold" : "text-sm text-slate-500");
   return (
-    <View
-      class={props.active
-        ? "flex-1 h-[32] items-center justify-center bg-slate-50 focus:bg-slate-100"
-        : "flex-1 h-[32] items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-slate-300"}
-      focusable
-      onPress={props.onPress}
-    >
-      <Text class={props.active ? "text-sm text-slate-900 font-bold" : "text-sm text-slate-500"}>{props.label}</Text>
+    <View class={cls()} focusable onPress={props.onPress}>
+      <Text class={textCls()}>{props.label}</Text>
     </View>
   );
 }
 
-function SmallButton(props: { label: string; onPress: () => void }) {
+function SmallButton(props: { label: string; dark: boolean; onPress: () => void }) {
   return (
     <View
-      class="h-[24] px-2 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"
+      class={props.dark
+        ? "h-[24] px-2 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-800"
+        : "h-[24] px-2 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"}
       focusable
       onPress={props.onPress}
     >
-      <Text class="text-xs text-slate-700">{props.label}</Text>
+      <Text class={props.dark ? "text-xs text-slate-200" : "text-xs text-slate-700"}>{props.label}</Text>
     </View>
   );
 }
@@ -146,13 +170,16 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
   const filesTop = () => s().top + TAB_H + HEAD_H;
   const filesH = () => s().height - s().top - s().bottom - TAB_H - HEAD_H;
   const curFile = () => s().files.findIndex((f) => f.cur);
+  const dark = () => s().theme === "dark";
+  const strong = () => (dark() ? "text-sm text-slate-100 font-bold" : "text-sm text-slate-900 font-bold");
+  const normal = () => (dark() ? "text-sm text-slate-300" : "text-sm text-slate-700");
 
   return (
     <View class="flex-row overflow-hidden" style={{ width: s().sidebarWidth }}>
-    <View class="flex-1 flex-col bg-slate-50 overflow-hidden">
+    <View class={dark() ? "flex-1 flex-col bg-slate-900 overflow-hidden" : "flex-1 flex-col bg-slate-50 overflow-hidden"}>
       <View class="h-[32] shrink-0 flex-row">
-        <TabButton label="目次" active={s().tab !== "files"} onPress={() => props.send({ type: "tab", value: "toc" })} />
-        <TabButton label="ファイル" active={s().tab === "files"} onPress={() => props.send({ type: "tab", value: "files" })} />
+        <TabButton label={tr("目次", "Contents")} dark={dark()} active={s().tab !== "files"} onPress={() => props.send({ type: "tab", value: "toc" })} />
+        <TabButton label={tr("ファイル", "Files")} dark={dark()} active={s().tab === "files"} onPress={() => props.send({ type: "tab", value: "files" })} />
       </View>
       <Show when={s().tab !== "files"}>
         <ListPane count={() => s().toc.length} top={listTop} height={tocH} width={() => s().sidebarWidth}
@@ -160,12 +187,12 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
           <For each={s().toc}>
             {(it, i) => (
               <View
-                class={rowClass(i() === s().current)}
+                class={rowClass(i() === s().current, dark())}
                 style={{ paddingL: 10 + (Math.max(1, it.l) - 1) * 14 }}
                 focusable
                 onPress={() => props.send({ type: "toc", index: i() })}
               >
-                <Text class={it.l <= 1 ? "text-sm text-slate-900 font-bold" : "text-sm text-slate-700"}>{it.t}</Text>
+                <Text class={it.l <= 1 ? strong() : normal()}>{it.t}</Text>
               </View>
             )}
           </For>
@@ -174,9 +201,9 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
       <Show when={s().tab === "files"}>
         <View class="h-[34] shrink-0 flex-row items-center gap-2 px-2">
           <View class="flex-1 min-w-0 overflow-hidden">
-            <Text class="text-sm text-slate-900 font-bold">{s().folder !== "" ? s().folder : "最近使ったもの"}</Text>
+            <Text class={strong()}>{s().folder !== "" ? s().folder : tr("最近使ったもの", "Recent files")}</Text>
           </View>
-          <SmallButton label="フォルダを開く" onPress={() => props.send({ type: "openFolder" })} />
+          <SmallButton label={tr("フォルダを開く", "Open folder")} dark={dark()} onPress={() => props.send({ type: "openFolder" })} />
         </View>
         <Show when={s().folder !== ""}>
           <ListPane count={() => s().files.length} top={filesTop} height={filesH} width={() => s().sidebarWidth}
@@ -184,12 +211,12 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
             <For each={s().files}>
               {(f, i) => (
                 <View
-                  class={rowClass(!!f.cur)}
+                  class={rowClass(!!f.cur, dark())}
                   style={{ paddingL: 8 + f.d * 14 }}
                   focusable
                   onPress={() => props.send({ type: "file", index: i() })}
                 >
-                  <Text class={f.dir ? "text-sm text-slate-900 font-bold" : "text-sm text-slate-700"}>
+                  <Text class={f.dir ? strong() : normal()}>
                     {f.dir ? (f.open ? "▾ " : "▸ ") + f.n : f.n}
                   </Text>
                 </View>
@@ -202,11 +229,13 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
             <For each={s().recent}>
               {(r, i) => (
                 <View
-                  class="h-[52] shrink-0 flex-col justify-center px-2 overflow-hidden focus:bg-slate-200 active:bg-sky-200"
+                  class={dark()
+                    ? "h-[52] shrink-0 flex-col justify-center px-2 overflow-hidden focus:bg-slate-700 active:bg-sky-900"
+                    : "h-[52] shrink-0 flex-col justify-center px-2 overflow-hidden focus:bg-slate-200 active:bg-sky-200"}
                   focusable
                   onPress={() => props.send({ type: "recent", index: i() })}
                 >
-                  <Text class="text-sm text-slate-900">{r.n}</Text>
+                  <Text class={dark() ? "text-sm text-slate-100" : "text-sm text-slate-900"}>{r.n}</Text>
                   <Text class="text-xs text-slate-500">{r.p}</Text>
                 </View>
               )}
@@ -216,14 +245,99 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
       </Show>
     </View>
     {/* 本文との境（border-r は PocketJS に無いので 1px の箱） */}
-    <View class="w-[1] bg-slate-300" />
+    <View class={dark() ? "w-[1] bg-slate-700" : "w-[1] bg-slate-300"} />
+    </View>
+  );
+}
+
+// 設定の 1 項目: 見出しと、選ぶボタンの列
+function Choice(props: {
+  label: string;
+  options: { label: string; value: string | number }[];
+  value: string | number;
+  onPick: (v: string | number) => void;
+}) {
+  return (
+    <View class="flex-col gap-1">
+      <Text class="text-sm text-slate-600">{props.label}</Text>
+      <View class="flex-row gap-1">
+        <For each={props.options}>
+          {(o) => (
+            <View
+              class={o.value === props.value
+                ? "h-[30] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500"
+                : "h-[30] px-3 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"}
+              focusable
+              onPress={() => props.onPick(o.value)}
+            >
+              <Text class={o.value === props.value ? "text-sm text-white" : "text-sm text-slate-800"}>{o.label}</Text>
+            </View>
+          )}
+        </For>
+      </View>
+    </View>
+  );
+}
+
+const PANEL_W = 460;
+const PANEL_H = 430;
+
+function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
+  const s = props.s;
+  const set = (key: string) => (value: string | number) => props.send({ type: "set", key, value });
+  const doc = () => tr("文書のまま", "Document");
+  return (
+    <View class="absolute left-0 top-0" style={{ width: s().width, height: s().height }}>
+      {/* 外を押すと閉じる */}
+      <View
+        class="absolute left-0 top-0 bg-slate-900"
+        style={{ width: s().width, height: s().height, opacity: 0.35 }}
+        onPress={() => props.send({ type: "settings", open: false })}
+      />
+      <View
+        class="absolute flex-col gap-3 p-5 rounded-lg bg-white"
+        style={{
+          width: PANEL_W, height: PANEL_H,
+          insetL: Math.max(0, (s().width - PANEL_W) / 2), insetT: Math.max(0, (s().height - PANEL_H) / 2),
+        }}
+      >
+        <View class="flex-row items-center">
+          <Text class="text-lg text-slate-900 font-bold">{tr("設定", "Settings")}</Text>
+          <View class="flex-1" />
+          <View
+            class="h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700"
+            focusable
+            onPress={() => props.send({ type: "settings", open: false })}
+          >
+            <Text class="text-sm text-white">{tr("閉じる", "Close")}</Text>
+          </View>
+        </View>
+        <Choice label={tr("言語", "Language")} value={s().settings.lang} onPick={set("lang")}
+                options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "日本語", value: "ja" }, { label: "English", value: "en" }]} />
+        <Choice label={tr("配色", "Theme")} value={s().settings.theme} onPick={set("theme")}
+                options={[{ label: tr("明るい", "Light"), value: "light" }, { label: tr("セピア", "Sepia"), value: "sepia" },
+                          { label: tr("暗い", "Dark"), value: "dark" }]} />
+        <Choice label={tr("文字の大きさ（pt）", "Text size (pt)")} value={s().settings.size} onPick={set("size")}
+                options={[{ label: doc(), value: 0 }, { label: "9", value: 9 }, { label: "10.5", value: 10.5 },
+                          { label: "12", value: 12 }, { label: "14", value: 14 }, { label: "16", value: 16 }]} />
+        <Choice label={tr("行の高さ", "Line spacing")} value={s().settings.lineHeight} onPick={set("lineHeight")}
+                options={[{ label: doc(), value: 0 }, { label: "1.5", value: 1.5 }, { label: "1.75", value: 1.75 },
+                          { label: "2.0", value: 2 }]} />
+        <Choice label={tr("本文の書体", "Body font")} value={s().settings.font} onPick={set("font")}
+                options={[{ label: doc(), value: "auto" }, { label: tr("明朝", "Serif"), value: "serif" },
+                          { label: tr("ゴシック", "Sans"), value: "sans" }]} />
+        <Text class="text-xs text-slate-500">{tr("Ctrl+, で開閉、Esc で閉じる", "Ctrl+, to toggle, Esc to close")}</Text>
+      </View>
     </View>
   );
 }
 
 function App() {
   const [s, setS] = createSignal<State>(initial);
-  const overlay = connectOverlay<State, Command>((v) => setS({ ...initial, ...v }));
+  const overlay = connectOverlay<State, Command>((v) => {
+    setLang(v.lang === "en" ? "en" : "ja");
+    setS({ ...initial, ...v });
+  });
   const send = (c: Command) => overlay.send(c);
 
   // マウスを動かしたら、その下のフォーカスできるもの（ボタン・目次の行）にフォーカスを移す（ホバー）
@@ -241,13 +355,13 @@ function App() {
       {/* 上の帯 */}
       <View class="flex-row items-center gap-2 px-2 bg-slate-800" style={{ height: s().top }}>
         <Button label="☰" onPress={() => send({ type: "sidebar" })} />
-        <Button label="開く" onPress={() => send({ type: "open" })} />
-        <Button label="読み直す" onPress={() => send({ type: "reload" })} />
+        <Button label={tr("開く", "Open")} onPress={() => send({ type: "open" })} />
+        <Button label={tr("読み直す", "Reload")} onPress={() => send({ type: "reload" })} />
         <Show when={s().canBack}>
-          <Button label="← 戻る" onPress={() => send({ type: "back" })} />
+          <Button label={tr("← 戻る", "← Back")} onPress={() => send({ type: "back" })} />
         </Show>
         <Show when={s().canForward}>
-          <Button label="進む →" onPress={() => send({ type: "forward" })} />
+          <Button label={tr("進む →", "Forward →")} onPress={() => send({ type: "forward" })} />
         </Show>
         <View class="flex-1 min-w-0 items-center justify-center overflow-hidden">
           <Text class="text-base text-white font-bold">{s().title}</Text>
@@ -265,8 +379,9 @@ function App() {
           focusable
           onPress={() => send({ type: "reflow" })}
         >
-          <Text class="text-sm text-white">リフロー</Text>
+          <Text class="text-sm text-white">{tr("リフロー", "Reflow")}</Text>
         </View>
+        <Button label={tr("設定", "Settings")} onPress={() => send({ type: "settings" })} />
       </View>
       {/* 目次と本文（本文はアプリが描く。当たりを取らないように何も置かない） */}
       <View class="flex-1 flex-row overflow-hidden">
@@ -276,12 +391,18 @@ function App() {
         <View class="flex-1" />
       </View>
       {/* 下の帯 */}
-      <View class="flex-row items-center gap-3 px-3 bg-slate-200" style={{ height: s().bottom }}>
-        <Text class="text-xs text-slate-700">{s().progress}%</Text>
-        <Text class="text-xs text-slate-700">{s().reflow ? "リフロー" : "固定幅"}</Text>
+      <View class={s().theme === "dark" ? "flex-row items-center gap-3 px-3 bg-slate-800" : "flex-row items-center gap-3 px-3 bg-slate-200"}
+            style={{ height: s().bottom }}>
+        <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>{s().progress}%</Text>
+        <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>
+          {s().reflow ? tr("リフロー", "Reflow") : tr("固定幅", "Fixed width")}
+        </Text>
         <View class="flex-1" />
-        <Text class="text-xs text-slate-600">{s().status}</Text>
+        <Text class={s().theme === "dark" ? "text-xs text-slate-400" : "text-xs text-slate-600"}>{s().status}</Text>
       </View>
+      <Show when={s().settingsOpen}>
+        <SettingsDialog s={s} send={send} />
+      </Show>
     </View>
   );
 }

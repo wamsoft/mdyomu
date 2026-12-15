@@ -15,6 +15,9 @@ struct AppOptions {
     float zoom = 1.0f;
     bool reflow = true;          ///< 窓の幅で組み直す
     std::string find;            ///< 起動時に検索する文字列
+    std::string lang;            ///< UI の言語（auto / ja / en。空 = 設定のまま）
+    std::string theme;           ///< 配色（light / sepia / dark。空 = 設定のまま）
+    bool welcome = false;        ///< input は既定の文書（ようこそ）。英語なら welcome.en.md に替える
     std::string uiPackage;       ///< UI のパッケージ（.pkb）
     std::vector<std::string> uiFonts;
     // 窓を出さずに確かめる（メモリ上の面に描いて PNG にする）
