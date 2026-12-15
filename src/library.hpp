@@ -22,6 +22,10 @@ struct Settings {
     std::string lang = "auto";   ///< UI の言語: auto（OS に従う）/ ja / en
     std::string theme = "light"; ///< light / sepia / dark
     std::string font = "auto";   ///< 本文の書体: auto（文書のまま）/ serif / sans
+    std::string view = "scroll"; ///< 表示: scroll（連続。窓の幅で組む）/ page（ページ単位）
+    std::string writing = "auto";///< ページ表示の書字方向: auto（文書のまま）/ horizontal / vertical
+    bool spread = false;         ///< ページ表示を見開きにする（縦置きの判型のとき）
+    std::string paper = "auto";  ///< ページ表示の判型: auto（文書のまま）/ A4 / A5 / B6 / 文庫
     double size = 0.0;           ///< 本文の文字の大きさ（pt。0 = 文書のまま）
     double lineHeight = 0.0;     ///< 行の高さ（文字の大きさに対する比。0 = 文書のまま）
     float zoom = 1.0f;           ///< 拡大率

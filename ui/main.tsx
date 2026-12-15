@@ -35,9 +35,18 @@ type State = {
   theme: string;      // 配色（"light" / "sepia" / "dark"）
   settingsOpen: boolean;
   settings: Settings;
+  paged: boolean;     // ページ単位で表示している
+  page: number;       // 表示しているページ（1 始まり）
+  pages: number;
+  pageLast: number;      // 見開きで見ている段の最後のページ
+  spread: boolean;       // 見開きの設定
+  spreadActive: boolean; // 見開きで並べている（縦置きの判型のときだけ）
 };
 
-type Settings = { lang: string; theme: string; font: string; size: number; lineHeight: number };
+type Settings = {
+  lang: string; theme: string; font: string; size: number; lineHeight: number;
+  view: string; writing: string; paper: string; spread: boolean;
+};
 
 type Command =
   | { type: "open" }
@@ -53,6 +62,9 @@ type Command =
   | { type: "zoom"; step: number }   // +1 / -1、0 で 100%
   | { type: "reflow" }
   | { type: "settings"; open?: boolean }
+  | { type: "view" }
+  | { type: "exportPdf" }
+  | { type: "spread" }
   | { type: "set"; key: string; value: string | number };
 
 const initial: State = {
@@ -60,7 +72,8 @@ const initial: State = {
   title: "", zoom: 100, reflow: false, canBack: false, canForward: false,
   sidebar: true, sidebarWidth: 260, toc: [], current: -1, tab: "toc", folder: "", files: [], recent: [],
   progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false,
-  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0 },
+  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false },
+  paged: false, page: 0, pages: 0, pageLast: 0, spread: false, spreadActive: false,
 };
 
 // UI の言語（アプリが決めた lang に従う）
@@ -279,8 +292,8 @@ function Choice(props: {
   );
 }
 
-const PANEL_W = 460;
-const PANEL_H = 430;
+const PANEL_W = 480;
+const PANEL_H = 670;
 
 function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
   const s = props.s;
@@ -312,6 +325,18 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
             <Text class="text-sm text-white">{tr("閉じる", "Close")}</Text>
           </View>
         </View>
+        <Choice label={tr("表示", "View")} value={s().settings.view} onPick={set("view")}
+                options={[{ label: tr("連続（窓の幅で組む）", "Scroll (fit to window)"), value: "scroll" },
+                          { label: tr("ページ", "Pages"), value: "page" }]} />
+        <Choice label={tr("書字方向（ページ表示）", "Writing direction (pages)")} value={s().settings.writing} onPick={set("writing")}
+                options={[{ label: doc(), value: "auto" }, { label: tr("横書き", "Horizontal"), value: "horizontal" },
+                          { label: tr("縦書き", "Vertical"), value: "vertical" }]} />
+        <Choice label={tr("判型（ページ表示）", "Paper size (pages)")} value={s().settings.paper} onPick={set("paper")}
+                options={[{ label: doc(), value: "auto" }, { label: "A4", value: "A4" }, { label: "A5", value: "A5" },
+                          { label: "B6", value: "B6" }, { label: tr("文庫", "Bunko"), value: "文庫" }]} />
+        <Choice label={tr("ページの並べ方（縦置きの判型）", "Page layout (portrait paper)")}
+                value={s().settings.spread ? "spread" : "single"} onPick={set("spread")}
+                options={[{ label: tr("1 ページ", "Single"), value: "single" }, { label: tr("見開き", "Spread"), value: "spread" }]} />
         <Choice label={tr("言語", "Language")} value={s().settings.lang} onPick={set("lang")}
                 options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "日本語", value: "ja" }, { label: "English", value: "en" }]} />
         <Choice label={tr("配色", "Theme")} value={s().settings.theme} onPick={set("theme")}
@@ -367,11 +392,25 @@ function App() {
           <Text class="text-base text-white font-bold">{s().title}</Text>
         </View>
         <Button label="−" onPress={() => send({ type: "zoom", step: -1 })} />
-        <View class="w-[56] shrink-0 items-center justify-center">
+        {/* 拡大率（押すと 100% に戻す） */}
+        <View class="w-[56] h-[28] shrink-0 rounded-md items-center justify-center focus:bg-slate-700 active:bg-sky-700"
+              focusable onPress={() => send({ type: "zoom", step: 0 })}>
           <Text class="text-sm text-slate-200">{s().zoom}%</Text>
         </View>
         <Button label="＋" onPress={() => send({ type: "zoom", step: 1 })} />
-        <Button label="100%" onPress={() => send({ type: "zoom", step: 0 })} />
+        <Button label={s().paged ? tr("連続", "Scroll") : tr("ページ", "Pages")} onPress={() => send({ type: "view" })} />
+        <Show when={s().paged}>
+          <View
+            class={s().spread
+              ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
+              : "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700"}
+            focusable
+            onPress={() => send({ type: "spread" })}
+          >
+            <Text class="text-sm text-white">{tr("見開き", "Spread")}</Text>
+          </View>
+        </Show>
+        <Show when={!s().paged}>
         <View
           class={s().reflow
             ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
@@ -381,6 +420,8 @@ function App() {
         >
           <Text class="text-sm text-white">{tr("リフロー", "Reflow")}</Text>
         </View>
+        </Show>
+        <Button label="PDF" onPress={() => send({ type: "exportPdf" })} />
         <Button label={tr("設定", "Settings")} onPress={() => send({ type: "settings" })} />
       </View>
       {/* 目次と本文（本文はアプリが描く。当たりを取らないように何も置かない） */}
@@ -395,7 +436,8 @@ function App() {
             style={{ height: s().bottom }}>
         <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>{s().progress}%</Text>
         <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>
-          {s().reflow ? tr("リフロー", "Reflow") : tr("固定幅", "Fixed width")}
+          {s().paged ? tr("ページ ", "Page ") + s().page + (s().pageLast > s().page ? "–" + s().pageLast : "") + " / " + s().pages
+                     : s().reflow ? tr("リフロー", "Reflow") : tr("固定幅", "Fixed width")}
         </Text>
         <View class="flex-1" />
         <Text class={s().theme === "dark" ? "text-xs text-slate-400" : "text-xs text-slate-600"}>{s().status}</Text>

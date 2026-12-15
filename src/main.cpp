@@ -43,6 +43,9 @@ const char* kUsage =
     "  --find TEXT           検索して当たりを強調する\n"
     "  --lang LANG           UI の言語: auto / ja / en（既定は設定のまま、初回は OS に従う）\n"
     "  --theme THEME         配色: light / sepia / dark\n"
+    "  --page                ページ単位で表示する（縦書き・段組もこちら）\n"
+    "  --spread              ページ表示を見開きにする（縦置きの判型のとき）\n"
+    "  --export-pdf PDF      窓を出さずに PDF に書き出して終わる（ページ表示の設定で）\n"
     "  --notes MODE          脚注の置き方: end（文末注。既定）/ section（節末注）/ none（置かない）\n"
     "  --snapshot PNG        窓を出さずに 1 画面（UI 込み）を PNG にする\n"
     "  --view WxH            --snapshot の窓の大きさ（ポイント。既定 1280x800）\n"
@@ -83,6 +86,13 @@ int run(int argc, char** argv) {
             return 0;
         } else if (a == "--zoom") {
             o.zoom = static_cast<float>(std::atof(need("--zoom").c_str()));
+        } else if (a == "--page") {
+            o.page = true;
+        } else if (a == "--spread") {
+            o.page = true;
+            o.spread = true;
+        } else if (a == "--export-pdf") {
+            o.exportPdf = pathString(fs::absolute(fs::u8path(need("--export-pdf"))));
         } else if (a == "--lang") {
             o.lang = need("--lang");
         } else if (a == "--theme") {
@@ -144,6 +154,13 @@ int run(int argc, char** argv) {
             o.input = pathString(welcome);
             o.welcome = true;
         }
+    }
+    if (!o.exportPdf.empty()) {
+        if (o.input.empty()) throw std::runtime_error("--export-pdf needs an input file");
+        const std::string err = exportPdf(o.input, o.load, o.exportPdf);
+        if (!err.empty()) throw std::runtime_error(err);
+        std::printf("%s\n", o.exportPdf.c_str());
+        return 0;
     }
     return runApp(o);
 }

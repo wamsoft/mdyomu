@@ -90,6 +90,16 @@ public:
     }
     int theme() const { return theme_; }
 
+    /// 文書の外（と描く前のタイル）の色。ページ表示では机の灰色にする
+    void setDesk(uint32_t argb) {
+        std::lock_guard<std::mutex> lk(m_);
+        if (argb == desk_) return;
+        desk_ = argb;
+        ++params_.gen;
+        tiles_.clear();
+        queue_.clear();
+    }
+
     /// 配色の地の色（ARGB）
     static uint32_t themeBackground(int theme) { return applyTheme(0xFFFFFFFFu, theme); }
 
@@ -127,7 +137,7 @@ public:
         FrameStats st;
         std::unique_lock<std::mutex> lk(m_);
         const int width = params_.width;
-        buf.assign(static_cast<size_t>(width) * height, themeBackground(theme_));
+        buf.assign(static_cast<size_t>(width) * height, applyTheme(desk_, theme_));
         const int64_t n0 = floorDiv(devTop, kTileH), n1 = floorDiv(devTop + height - 1, kTileH);
         // 見えているタイルを先頭に（近い順）
         for (int64_t n = n1; n >= n0; --n) {
@@ -218,6 +228,7 @@ private:
             queue_.pop_front();
             const Params p = params_;
             const int theme = theme_;
+            const uint32_t desk = desk_;
             if (!p.doc) continue;
             if (clearRenderer_) {
                 renderer.clearCache();
@@ -226,7 +237,7 @@ private:
             busy_ = true;
             lk.unlock();
             Tile t;
-            t.px.assign(static_cast<size_t>(p.width) * kTileH, 0xFFFFFFFFu);
+            t.px.assign(static_cast<size_t>(p.width) * kTileH, desk);
             typeset::view::renderRows(renderer, p.doc->index, p.scale, p.dx, n * kTileH, t.px.data(), p.width, kTileH, p.width,
                              &t.stats);
             if (theme != 0) {
@@ -248,6 +259,7 @@ private:
     std::condition_variable doneCv_;   ///< タイルが描き上がった
     Params params_;
     int theme_ = 0;
+    uint32_t desk_ = 0xFFFFFFFFu;
     std::map<int64_t, Tile> tiles_;    ///< ready でないものは描く列にある
     std::deque<int64_t> queue_;
     bool quit_ = false;

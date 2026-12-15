@@ -13,7 +13,7 @@ Click "Open" in the top bar or press **Ctrl+O** to choose a Markdown file, or dr
 | Action | Keys / mouse |
 |---|---|
 | Scroll | Wheel, ↑↓, PageUp / PageDown, Home / End |
-| Zoom | Ctrl+wheel (⌘ on Mac), + / −, 0 for 100% |
+| Zoom | Ctrl+wheel (⌘ on Mac), + / −, 0 or click the percentage for 100% |
 | Reflow (relayout to the window width) | M, or "Reflow" in the top bar |
 | Contents / files | Tabs in the left pane. Click an item to jump or open. Ctrl+B shows or hides the pane |
 | Open a folder | "Open folder", Ctrl+Shift+O, or drop a folder onto the window |
@@ -21,7 +21,9 @@ Click "Open" in the top bar or press **Ctrl+O** to choose a Markdown file, or dr
 | Select / copy | Drag, Ctrl+C, Ctrl+A selects all |
 | Find | Ctrl+F (Enter / F3 for next, Esc to close) |
 | Reload | F5 / Ctrl+R (the file is reloaded automatically when it changes) |
-| Settings | "Settings" in the top bar, or Ctrl+, (language, theme, text size, line spacing, font) |
+| Page view | "Pages" in the top bar (pages of the paper size; vertical writing and columns work here). "Scroll" goes back. "Spread" shows facing pages for portrait paper |
+| Export PDF | "PDF" in the top bar (laid out with the page settings) |
+| Settings | "Settings" in the top bar, or Ctrl+, (view, writing direction, paper size, language, theme, text size, line spacing, font) |
 
 ## Typesetting sample
 
