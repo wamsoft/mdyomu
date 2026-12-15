@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "md_convert.hpp"
 #include "typeset/view/document_view.hpp"
@@ -29,6 +30,7 @@ struct LoadOptions {
     float pageWidthPt = 0.0f;   ///< 判型の幅を置き換える（窓の幅に組み直す、リフロー）
     typeset::page::NotePlacement notes = typeset::page::NotePlacement::End;
     bool paged = false;         ///< ページ単位で組む（判型のページを縦に並べる。縦書き・段組もこちら）
+    bool spread = false;        ///< ページ表示を見開きにする（縦置きの判型のときだけ）
     typeset::md::Value pageOverrides = typeset::md::Value::makeMap();   ///< ページで組むときだけ足す設定（writing・paper）
 };
 
@@ -44,7 +46,9 @@ struct Document {
     double contentHeight = 0.0;
     bool interim = false;
     bool paged = false;                                ///< ページ単位で組んだ（ブロック 1 つ = 1 ページ）
-    int pageCount = 0;                              ///< 見えている所だけ組み直した途中の文書（ほかは推定の高さの空箱）
+    int pageCount = 0;
+    bool spread = false;                               ///< 見開きで並べた（縦組みなら右から左へ）
+    std::vector<int> rowFirstPage;                     ///< ブロック（段）ごとの最初のページ（0 始まり）                              ///< 見えている所だけ組み直した途中の文書（ほかは推定の高さの空箱）
     size_t items = 0;
     size_t blocks = 0;
     double convertMs = 0.0;

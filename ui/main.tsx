@@ -38,11 +38,14 @@ type State = {
   paged: boolean;     // ページ単位で表示している
   page: number;       // 表示しているページ（1 始まり）
   pages: number;
+  pageLast: number;      // 見開きで見ている段の最後のページ
+  spread: boolean;       // 見開きの設定
+  spreadActive: boolean; // 見開きで並べている（縦置きの判型のときだけ）
 };
 
 type Settings = {
   lang: string; theme: string; font: string; size: number; lineHeight: number;
-  view: string; writing: string; paper: string;
+  view: string; writing: string; paper: string; spread: boolean;
 };
 
 type Command =
@@ -61,6 +64,7 @@ type Command =
   | { type: "settings"; open?: boolean }
   | { type: "view" }
   | { type: "exportPdf" }
+  | { type: "spread" }
   | { type: "set"; key: string; value: string | number };
 
 const initial: State = {
@@ -68,8 +72,8 @@ const initial: State = {
   title: "", zoom: 100, reflow: false, canBack: false, canForward: false,
   sidebar: true, sidebarWidth: 260, toc: [], current: -1, tab: "toc", folder: "", files: [], recent: [],
   progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false,
-  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto" },
-  paged: false, page: 0, pages: 0,
+  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false },
+  paged: false, page: 0, pages: 0, pageLast: 0, spread: false, spreadActive: false,
 };
 
 // UI の言語（アプリが決めた lang に従う）
@@ -289,7 +293,7 @@ function Choice(props: {
 }
 
 const PANEL_W = 480;
-const PANEL_H = 610;
+const PANEL_H = 670;
 
 function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
   const s = props.s;
@@ -330,6 +334,9 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
         <Choice label={tr("判型（ページ表示）", "Paper size (pages)")} value={s().settings.paper} onPick={set("paper")}
                 options={[{ label: doc(), value: "auto" }, { label: "A4", value: "A4" }, { label: "A5", value: "A5" },
                           { label: "B6", value: "B6" }, { label: tr("文庫", "Bunko"), value: "文庫" }]} />
+        <Choice label={tr("ページの並べ方（縦置きの判型）", "Page layout (portrait paper)")}
+                value={s().settings.spread ? "spread" : "single"} onPick={set("spread")}
+                options={[{ label: tr("1 ページ", "Single"), value: "single" }, { label: tr("見開き", "Spread"), value: "spread" }]} />
         <Choice label={tr("言語", "Language")} value={s().settings.lang} onPick={set("lang")}
                 options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "日本語", value: "ja" }, { label: "English", value: "en" }]} />
         <Choice label={tr("配色", "Theme")} value={s().settings.theme} onPick={set("theme")}
@@ -392,6 +399,17 @@ function App() {
         </View>
         <Button label="＋" onPress={() => send({ type: "zoom", step: 1 })} />
         <Button label={s().paged ? tr("連続", "Scroll") : tr("ページ", "Pages")} onPress={() => send({ type: "view" })} />
+        <Show when={s().paged}>
+          <View
+            class={s().spread
+              ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
+              : "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700"}
+            focusable
+            onPress={() => send({ type: "spread" })}
+          >
+            <Text class="text-sm text-white">{tr("見開き", "Spread")}</Text>
+          </View>
+        </Show>
         <Show when={!s().paged}>
         <View
           class={s().reflow
@@ -418,7 +436,7 @@ function App() {
             style={{ height: s().bottom }}>
         <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>{s().progress}%</Text>
         <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>
-          {s().paged ? tr("ページ ", "Page ") + s().page + " / " + s().pages
+          {s().paged ? tr("ページ ", "Page ") + s().page + (s().pageLast > s().page ? "–" + s().pageLast : "") + " / " + s().pages
                      : s().reflow ? tr("リフロー", "Reflow") : tr("固定幅", "Fixed width")}
         </Text>
         <View class="flex-1" />

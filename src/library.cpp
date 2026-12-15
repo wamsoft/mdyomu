@@ -34,7 +34,7 @@ bool isMarkdownFile(const fs::path& p) {
 }
 
 json Settings::toJson() const {
-    return json{{"lang", lang}, {"theme", theme}, {"font", font}, {"view", view}, {"writing", writing}, {"paper", paper},
+    return json{{"lang", lang}, {"theme", theme}, {"font", font}, {"view", view}, {"writing", writing}, {"paper", paper}, {"spread", spread},
                 {"size", size},
                 {"lineHeight", lineHeight}, {"zoom", zoom}, {"sidebar", sidebar}};
 }
@@ -57,6 +57,7 @@ void Settings::fromJson(const json& j) {
     lineHeight = std::clamp(j.value("lineHeight", lineHeight), 0.0, 4.0);
     zoom = std::clamp(j.value("zoom", zoom), 0.25f, 8.0f);
     sidebar = j.value("sidebar", sidebar);
+    spread = j.value("spread", spread);
 }
 
 void Library::load(const fs::path& prefDir) {

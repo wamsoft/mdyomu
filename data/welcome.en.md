@@ -21,7 +21,7 @@ Click "Open" in the top bar or press **Ctrl+O** to choose a Markdown file, or dr
 | Select / copy | Drag, Ctrl+C, Ctrl+A selects all |
 | Find | Ctrl+F (Enter / F3 for next, Esc to close) |
 | Reload | F5 / Ctrl+R (the file is reloaded automatically when it changes) |
-| Page view | "Pages" in the top bar (pages of the paper size; vertical writing and columns work here). "Scroll" goes back |
+| Page view | "Pages" in the top bar (pages of the paper size; vertical writing and columns work here). "Scroll" goes back. "Spread" shows facing pages for portrait paper |
 | Export PDF | "PDF" in the top bar (laid out with the page settings) |
 | Settings | "Settings" in the top bar, or Ctrl+, (view, writing direction, paper size, language, theme, text size, line spacing, font) |
 

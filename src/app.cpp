@@ -579,10 +579,13 @@ json App::uiState() const {
         std::snprintf(b, sizeof(b), "%s %.0f ms", doc_.interim ? T("見えている所を組み直し", "Laid out visible part") : T("組版", "Layout"), lastReflowMs_);
         status = b;
     }
-    int pageNo = 0;
-    if (doc_.view && doc_.paged) {
-        pageNo = static_cast<int>(view::blockAt(doc_.view->doc, v_.scrollY + v_.height / v_.scale() * 0.3)) + 1;
-        pageNo = std::min(pageNo, doc_.pageCount);
+    // ページ表示で見ている段のページ（見開きなら 2 つ。1 始まり）
+    int pageNo = 0, pageLast = 0;
+    if (doc_.view && doc_.paged && !doc_.rowFirstPage.empty()) {
+        const size_t row = std::min(view::blockAt(doc_.view->doc, v_.scrollY + v_.height / v_.scale() * 0.3),
+                                    doc_.rowFirstPage.size() - 1);
+        pageNo = doc_.rowFirstPage[row] + 1;
+        pageLast = row + 1 < doc_.rowFirstPage.size() ? doc_.rowFirstPage[row + 1] : doc_.pageCount;
     }
     int progress = 0;
     if (doc_.view) {
@@ -613,6 +616,9 @@ json App::uiState() const {
                 {"settingsOpen", settingsOpen_},
                 {"paged", doc_.paged},
                 {"page", pageNo},
+                {"pageLast", pageLast},
+                {"spread", lib_.settings.spread},
+                {"spreadActive", doc_.spread},
                 {"pages", doc_.pageCount},
                 {"settings", lib_.settings.toJson()}};
 }
@@ -671,6 +677,11 @@ void App::handleCommand(const json& c) {
         lib_.settings.view = lib_.settings.view == "page" ? "scroll" : "page";
         lib_.save();
         applySettings(true);
+    } else if (type == "spread") {
+        lib_.settings.spread = !lib_.settings.spread;
+        lib_.save();
+        applySettings(true);
+        fitPageWidth();
     } else if (type == "exportPdf") {
         if (doc_.view) {
             static const SDL_DialogFileFilter pdf[] = {{"PDF", "pdf"}};
@@ -693,6 +704,7 @@ void App::handleCommand(const json& c) {
         else if (key == "view" && v.is_string()) { st.view = v.get<std::string>(); doc = true; }
         else if (key == "writing" && v.is_string()) { st.writing = v.get<std::string>(); doc = true; }
         else if (key == "paper" && v.is_string()) { st.paper = v.get<std::string>(); doc = true; }
+        else if (key == "spread" && v.is_string()) { st.spread = v.get<std::string>() == "spread"; doc = true; }
         else if (key == "size" && v.is_number()) { st.size = v.get<double>(); doc = true; }
         else if (key == "lineHeight" && v.is_number()) { st.lineHeight = v.get<double>(); doc = true; }
         st.fromJson(st.toJson());   // 範囲外・知らない値を戻す
@@ -989,6 +1001,7 @@ void App::applySettings(bool relayoutDoc) {
     lo_.overrides = ov;
     // ページ表示: 判型のページを縦に並べる。書字方向と判型はページ表示のときだけ効かせる（連続表示は横組み 1 段）
     lo_.paged = st.view == "page";
+    lo_.spread = st.spread;
     md::Value pov = md::Value::makeMap();
     if (st.writing != "auto") pov.set("writing", md::Value::makeString(st.writing));
     if (st.paper != "auto") pov.set("paper", md::Value::makeString(st.paper));
@@ -1045,6 +1058,7 @@ int App::run() {
     if (!opt_.lang.empty()) lib_.settings.lang = opt_.lang;
     if (!opt_.theme.empty()) lib_.settings.theme = opt_.theme;
     if (opt_.page) lib_.settings.view = "page";
+    if (opt_.spread) lib_.settings.spread = true;
     baseOverrides_ = opt_.load.overrides;
     applySettings(false);
     // 既定の文書（ようこそ）は UI の言語に合わせる

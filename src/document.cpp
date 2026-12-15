@@ -81,45 +81,77 @@ void collectBookmarks(const std::vector<dl::Item>& items, float ox, float oy, st
 }
 
 /**
- * ページに組み、ページを縦に並べた 1 つの連続文書にする（ページ 1 つ = ブロック 1 つ）。ブロックは上と左右に kPageGap の
- * 机を取り、紙（白の矩形）の上にページの dl を平行移動して載せる。段落の原点も同じだけずらすので、選択・検索・リンクは
- * 連続モードと同じ仕組みで動く。見出しはページのしおり（dl::Bookmark）から作り、"heading:N" の行き先を足す
+ * ページに組み、ページを縦に並べた 1 つの連続文書にする（段 1 つ = ブロック 1 つ。段は 1 ページか見開きの 2 ページ）。
+ * ブロックは上と左右に kPageGap の机を取り、紙（白の矩形）の上にページの dl を平行移動して載せる。段落の原点も同じだけ
+ * ずらすので、選択・検索・リンクは連続モードと同じ仕組みで動く。見出しはページのしおり（dl::Bookmark）から作り、
+ * "heading:N" の行き先を足す。
+ * 見開き（spread。判型が縦置きのときだけ）は本と同じく 1 ページ目を単独にし、2–3、4–5 … を組にする。横組みは左から右
+ * （奇数ページが右）、縦組みは右から左（奇数ページが左）に並べる
  */
-void layoutPaged(Document& d) {
+void layoutPaged(Document& d, bool spread) {
     const auto t0 = Clock::now();
     std::vector<page::Page> pages = d.conv->layout();
     d.layoutMs = msSince(t0);
     page::ContinuousDocument doc;
-    float maxW = 0.0f;
-    for (const page::Page& p : pages) maxW = std::max(maxW, p.dl.page.w);
-    const float docW = maxW + 2.0f * kPageGap;
+    float maxW = 0.0f, maxH = 0.0f;
+    for (const page::Page& p : pages) {
+        maxW = std::max(maxW, p.dl.page.w);
+        maxH = std::max(maxH, p.dl.page.h);
+    }
+    spread = spread && maxH > maxW && pages.size() > 1;
+    const bool rtl = d.baseMaster.writingMode != WritingMode::HorizontalTb;
+    const float docW = (spread ? 2.0f * maxW : maxW) + 2.0f * kPageGap;
+    const float mid = docW * 0.5f;
+
+    // 段に分ける: 各段のページ（並べる順ではなくページの順）
+    std::vector<std::vector<size_t>> rows;
+    for (size_t i = 0; i < pages.size(); ++i) {
+        if (!spread || i == 0 || i % 2 == 1) rows.push_back({i});
+        else rows.back().push_back(i);
+    }
+    d.rowFirstPage.clear();
     double pos = 0.0;
     size_t headingNo = 0;
-    for (size_t i = 0; i < pages.size(); ++i) {
-        page::Page& pg = pages[i];
-        const float pw = pg.dl.page.w, ph = pg.dl.page.h;
-        const float ox = (docW - pw) * 0.5f, oy = kPageGap;
+    for (size_t r = 0; r < rows.size(); ++r) {
         page::BlockResult b;
         b.kind = page::BlockResult::Kind::Block;
-        b.blockIndex = i;
+        b.blockIndex = r;
         b.top = pos;
-        b.height = ph + kPageGap + (i + 1 == pages.size() ? kPageGap : 0.0f);
+        float rowH = 0.0f;
+        for (size_t i : rows[r]) rowH = std::max(rowH, pages[i].dl.page.h);
+        b.height = rowH + kPageGap + (r + 1 == rows.size() ? kPageGap : 0.0f);
         b.dl.page = Size{docW, b.height};
-        b.dl.addRect(Rect{ox, oy, pw, ph}, Color::rgb(255, 255, 255));   // 紙
-        std::vector<dl::Bookmark> marks;
-        collectBookmarks(pg.dl.items, 0.0f, 0.0f, marks);
-        dl::Group g;
-        g.xform = Matrix::translation(ox, oy);
-        g.children = std::move(pg.dl.items);
-        b.dl.items.push_back(std::move(g));
-        for (page::PlacedParagraph pp : pg.paragraphs) {
-            pp.origin.x += ox;
-            pp.origin.y += oy;
-            b.paragraphs.push_back(std::move(pp));
+        d.rowFirstPage.push_back(static_cast<int>(rows[r].front()));
+        for (size_t i : rows[r]) {
+            page::Page& pg = pages[i];
+            const float pw = pg.dl.page.w, ph = pg.dl.page.h;
+            float ox = (docW - pw) * 0.5f;
+            if (spread) {
+                // 奇数ページ（1 始まり）は横組みなら右、縦組みなら左。見開きの綴じ目（中央）に寄せる
+                const bool odd = (i + 1) % 2 == 1;
+                const bool right = rtl ? !odd : odd;
+                ox = right ? mid : mid - pw;
+            }
+            const float oy = kPageGap;
+            b.dl.addRect(Rect{ox, oy, pw, ph}, Color::rgb(255, 255, 255));   // 紙
+            std::vector<dl::Bookmark> marks;
+            collectBookmarks(pg.dl.items, 0.0f, 0.0f, marks);
+            dl::Group g;
+            g.xform = Matrix::translation(ox, oy);
+            g.children = std::move(pg.dl.items);
+            b.dl.items.push_back(std::move(g));
+            for (page::PlacedParagraph pp : pg.paragraphs) {
+                pp.origin.x += ox;
+                pp.origin.y += oy;
+                b.paragraphs.push_back(std::move(pp));
+            }
+            for (const dl::Bookmark& m : marks) {
+                doc.headings.push_back(page::ContinuousHeading{m.title, m.level, r});
+                b.anchors.push_back(page::Anchor{"heading:" + std::to_string(headingNo++), oy + m.pos.y});
+            }
         }
-        for (const dl::Bookmark& m : marks) {
-            doc.headings.push_back(page::ContinuousHeading{m.title, m.level, i});
-            b.anchors.push_back(page::Anchor{"heading:" + std::to_string(headingNo++), oy + m.pos.y});
+        if (spread && rows[r].size() == 2) {
+            b.dl.addRect(Rect{mid - 0.5f, kPageGap, 1.0f, rowH}, Color::rgb(0xC8, 0xC8, 0xC8));   // 綴じ目の線
         }
         pos += b.height;
         doc.blocks.push_back(std::move(b));
@@ -127,6 +159,7 @@ void layoutPaged(Document& d) {
     doc.height = pos;
     doc.pageSize = Size{docW, static_cast<Pt>(pos)};
     d.paged = true;
+    d.spread = spread;
     d.pageCount = static_cast<int>(pages.size());
     setLayout(d, std::move(doc), maxW, false);
 }
@@ -144,7 +177,7 @@ md::Value effectiveOverrides(const LoadOptions& lo) {
 /// 全文を組み直す（幅を変えたとき。シェイピングはキャッシュから）
 void relayoutFull(Document& d, const LoadOptions& lo) {
     if (d.paged) {
-        layoutPaged(d);   // ページは判型の大きさで組むので、窓の幅には従わない
+        layoutPaged(d, lo.spread);   // ページは判型の大きさで組むので、窓の幅には従わない
         return;
     }
     const page::PageMaster master = masterFor(d.baseMaster, lo);
@@ -234,7 +267,7 @@ Document loadDocument(const std::string& path, const LoadOptions& lo) {
 
     d.baseMaster = d.conv->pageSequence().master;
     if (lo.paged) {
-        layoutPaged(d);
+        layoutPaged(d, lo.spread);
         return d;
     }
     // 連続モードは横組み 1 段だけ（縦組み・段組の文書はページ表示で見る）
