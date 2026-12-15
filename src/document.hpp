@@ -31,6 +31,7 @@ struct LoadOptions {
     typeset::page::NotePlacement notes = typeset::page::NotePlacement::End;
     bool paged = false;         ///< ページ単位で組む（判型のページを縦に並べる。縦書き・段組もこちら）
     bool spread = false;        ///< ページ表示を見開きにする（縦置きの判型のときだけ）
+    bool spreadCover = true;    ///< 見開きで 1 ページ目を単独にする（本の並び）。false なら 1–2、3–4 … と組む
     typeset::md::Value pageOverrides = typeset::md::Value::makeMap();   ///< ページで組むときだけ足す設定（writing・paper）
 };
 

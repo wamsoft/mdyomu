@@ -25,6 +25,7 @@ struct Settings {
     std::string view = "scroll"; ///< 表示: scroll（連続。窓の幅で組む）/ page（ページ単位）
     std::string writing = "auto";///< ページ表示の書字方向: auto（文書のまま）/ horizontal / vertical
     bool spread = false;         ///< ページ表示を見開きにする（縦置きの判型のとき）
+    bool spreadCover = true;     ///< 見開きで 1 ページ目を単独にする（false なら 1 ページ目から組にする）
     std::string paper = "auto";  ///< ページ表示の判型: auto（文書のまま）/ A4 / A5 / B6 / 文庫
     double size = 0.0;           ///< 本文の文字の大きさ（pt。0 = 文書のまま）
     double lineHeight = 0.0;     ///< 行の高さ（文字の大きさに対する比。0 = 文書のまま）

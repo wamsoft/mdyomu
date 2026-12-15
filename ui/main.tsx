@@ -45,7 +45,7 @@ type State = {
 
 type Settings = {
   lang: string; theme: string; font: string; size: number; lineHeight: number;
-  view: string; writing: string; paper: string; spread: boolean;
+  view: string; writing: string; paper: string; spread: boolean; spreadCover: boolean;
 };
 
 type Command =
@@ -72,12 +72,13 @@ const initial: State = {
   title: "", zoom: 100, reflow: false, canBack: false, canForward: false,
   sidebar: true, sidebarWidth: 260, toc: [], current: -1, tab: "toc", folder: "", files: [], recent: [],
   progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false,
-  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false },
+  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false, spreadCover: true },
   paged: false, page: 0, pages: 0, pageLast: 0, spread: false, spreadActive: false,
 };
 
 // UI の言語（アプリが決めた lang に従う）
 const [lang, setLang] = createSignal("ja");
+const [modal, setModal] = createSignal(false);   // ダイアログを出している（一覧はホイールを取らない）
 const tr = (ja: string, en: string) => (lang() === "en" ? en : ja);
 
 function Button(props: { label: string; onPress: () => void }) {
@@ -124,7 +125,7 @@ function ListPane(props: {
   const maxScroll = () => Math.max(0, props.count() * ITEM_H - props.height());
   const clamp = (v: number) => Math.min(Math.max(0, v), maxScroll());
   onScroll((e) => {
-    if (e.x >= props.width() || e.y < props.top() || e.y >= props.top() + props.height()) return false;
+    if (modal() || e.x >= props.width() || e.y < props.top() || e.y >= props.top() + props.height()) return false;
     setScroll(clamp(scroll() + e.dy));
     return true;
   });
@@ -292,13 +293,23 @@ function Choice(props: {
   );
 }
 
-const PANEL_W = 480;
+const PANEL_W = 600;
 const PANEL_H = 670;
 
 function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
   const s = props.s;
   const set = (key: string) => (value: string | number) => props.send({ type: "set", key, value });
   const doc = () => tr("文書のまま", "Document");
+  // 窓が低ければダイアログを窓に収め、中身をホイールでスクロールする
+  const panelH = () => Math.min(PANEL_H, s().height - 16);
+  const [scroll, setScroll] = createSignal(0);
+  const maxScroll = () => Math.max(0, PANEL_H - panelH());
+  onScroll((e) => {
+    if (!s().settingsOpen) return false;
+    setScroll(Math.min(Math.max(0, scroll() + e.dy), maxScroll()));
+    return true;
+  });
+  createEffect(() => setScroll(Math.min(scroll(), maxScroll())));
   return (
     <View class="absolute left-0 top-0" style={{ width: s().width, height: s().height }}>
       {/* 外を押すと閉じる */}
@@ -308,12 +319,13 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
         onPress={() => props.send({ type: "settings", open: false })}
       />
       <View
-        class="absolute flex-col gap-3 p-5 rounded-lg bg-white"
+        class="absolute flex-col rounded-lg bg-white overflow-hidden"
         style={{
-          width: PANEL_W, height: PANEL_H,
-          insetL: Math.max(0, (s().width - PANEL_W) / 2), insetT: Math.max(0, (s().height - PANEL_H) / 2),
+          width: Math.min(PANEL_W, s().width - 16), height: panelH(),
+          insetL: Math.max(8, (s().width - PANEL_W) / 2), insetT: Math.max(8, (s().height - panelH()) / 2),
         }}
       >
+      <View class="flex-col gap-3 p-5" style={{ marginT: -scroll() }}>
         <View class="flex-row items-center">
           <Text class="text-lg text-slate-900 font-bold">{tr("設定", "Settings")}</Text>
           <View class="flex-1" />
@@ -335,8 +347,10 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
                 options={[{ label: doc(), value: "auto" }, { label: "A4", value: "A4" }, { label: "A5", value: "A5" },
                           { label: "B6", value: "B6" }, { label: tr("文庫", "Bunko"), value: "文庫" }]} />
         <Choice label={tr("ページの並べ方（縦置きの判型）", "Page layout (portrait paper)")}
-                value={s().settings.spread ? "spread" : "single"} onPick={set("spread")}
-                options={[{ label: tr("1 ページ", "Single"), value: "single" }, { label: tr("見開き", "Spread"), value: "spread" }]} />
+                value={!s().settings.spread ? "single" : s().settings.spreadCover ? "cover" : "pair"} onPick={set("spread")}
+                options={[{ label: tr("1 ページ", "Single"), value: "single" },
+                          { label: tr("見開き（1 ページ目は単独）", "Spread (cover page)"), value: "cover" },
+                          { label: tr("見開き（1 ページ目から）", "Spread (from page 1)"), value: "pair" }]} />
         <Choice label={tr("言語", "Language")} value={s().settings.lang} onPick={set("lang")}
                 options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "日本語", value: "ja" }, { label: "English", value: "en" }]} />
         <Choice label={tr("配色", "Theme")} value={s().settings.theme} onPick={set("theme")}
@@ -353,6 +367,7 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
                           { label: tr("ゴシック", "Sans"), value: "sans" }]} />
         <Text class="text-xs text-slate-500">{tr("Ctrl+, で開閉、Esc で閉じる", "Ctrl+, to toggle, Esc to close")}</Text>
       </View>
+      </View>
     </View>
   );
 }
@@ -361,6 +376,7 @@ function App() {
   const [s, setS] = createSignal<State>(initial);
   const overlay = connectOverlay<State, Command>((v) => {
     setLang(v.lang === "en" ? "en" : "ja");
+    setModal(!!v.settingsOpen);
     setS({ ...initial, ...v });
   });
   const send = (c: Command) => overlay.send(c);

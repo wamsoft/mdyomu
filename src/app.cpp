@@ -618,6 +618,7 @@ json App::uiState() const {
                 {"page", pageNo},
                 {"pageLast", pageLast},
                 {"spread", lib_.settings.spread},
+                {"spreadCover", lib_.settings.spreadCover},
                 {"spreadActive", doc_.spread},
                 {"pages", doc_.pageCount},
                 {"settings", lib_.settings.toJson()}};
@@ -681,7 +682,6 @@ void App::handleCommand(const json& c) {
         lib_.settings.spread = !lib_.settings.spread;
         lib_.save();
         applySettings(true);
-        fitPageWidth();
     } else if (type == "exportPdf") {
         if (doc_.view) {
             static const SDL_DialogFileFilter pdf[] = {{"PDF", "pdf"}};
@@ -704,7 +704,13 @@ void App::handleCommand(const json& c) {
         else if (key == "view" && v.is_string()) { st.view = v.get<std::string>(); doc = true; }
         else if (key == "writing" && v.is_string()) { st.writing = v.get<std::string>(); doc = true; }
         else if (key == "paper" && v.is_string()) { st.paper = v.get<std::string>(); doc = true; }
-        else if (key == "spread" && v.is_string()) { st.spread = v.get<std::string>() == "spread"; doc = true; }
+        else if (key == "spread" && v.is_string()) {
+            // single / cover（1 ページ目は単独）/ pair（1 ページ目から組）
+            const std::string m = v.get<std::string>();
+            st.spread = m != "single";
+            if (m == "cover" || m == "pair") st.spreadCover = m == "cover";
+            doc = true;
+        }
         else if (key == "size" && v.is_number()) { st.size = v.get<double>(); doc = true; }
         else if (key == "lineHeight" && v.is_number()) { st.lineHeight = v.get<double>(); doc = true; }
         st.fromJson(st.toJson());   // 範囲外・知らない値を戻す
@@ -1002,14 +1008,17 @@ void App::applySettings(bool relayoutDoc) {
     // ページ表示: 判型のページを縦に並べる。書字方向と判型はページ表示のときだけ効かせる（連続表示は横組み 1 段）
     lo_.paged = st.view == "page";
     lo_.spread = st.spread;
+    lo_.spreadCover = st.spreadCover;
     md::Value pov = md::Value::makeMap();
     if (st.writing != "auto") pov.set("writing", md::Value::makeString(st.writing));
     if (st.paper != "auto") pov.set("paper", md::Value::makeString(st.paper));
     lo_.pageOverrides = pov;
     if (tiles_) tiles_->setDesk(lo_.paged ? 0xFFC4C9D0u : 0xFFFFFFFFu);
     const bool wasPaged = doc_.paged;
+    const float oldWidth = doc_.pageWidth;
     if (relayoutDoc && doc_.view) relayout(lo_, 0);
-    if (lo_.paged && !wasPaged) fitPageWidth();
+    // ページ表示に切り替えた・見開きや判型で広くなったら、窓の幅に収まるまで縮める
+    if (lo_.paged && (!wasPaged || doc_.pageWidth > oldWidth + 0.5f)) fitPageWidth();
     docDirty_ = true;
     touch();
 }
@@ -1059,6 +1068,7 @@ int App::run() {
     if (!opt_.theme.empty()) lib_.settings.theme = opt_.theme;
     if (opt_.page) lib_.settings.view = "page";
     if (opt_.spread) lib_.settings.spread = true;
+    if (opt_.spreadPair) lib_.settings.spreadCover = false;
     baseOverrides_ = opt_.load.overrides;
     applySettings(false);
     // 既定の文書（ようこそ）は UI の言語に合わせる

@@ -85,10 +85,11 @@ void collectBookmarks(const std::vector<dl::Item>& items, float ox, float oy, st
  * ブロックは上と左右に kPageGap の机を取り、紙（白の矩形）の上にページの dl を平行移動して載せる。段落の原点も同じだけ
  * ずらすので、選択・検索・リンクは連続モードと同じ仕組みで動く。見出しはページのしおり（dl::Bookmark）から作り、
  * "heading:N" の行き先を足す。
- * 見開き（spread。判型が縦置きのときだけ）は本と同じく 1 ページ目を単独にし、2–3、4–5 … を組にする。横組みは左から右
- * （奇数ページが右）、縦組みは右から左（奇数ページが左）に並べる
+ * 見開き（spread。判型が縦置きのときだけ）は、cover なら本と同じく 1 ページ目を単独にして 2–3、4–5 … を組に、
+ * そうでなければ 1–2、3–4 … を組にする。組の先のページを横組みは左、縦組みは右に置く（読む順）。単独の 1 ページ目は
+ * 綴じ目の反対側（横組みは右、縦組みは左）、組で余った最後のページは先の側に置く
  */
-void layoutPaged(Document& d, bool spread) {
+void layoutPaged(Document& d, bool spread, bool cover) {
     const auto t0 = Clock::now();
     std::vector<page::Page> pages = d.conv->layout();
     d.layoutMs = msSince(t0);
@@ -106,7 +107,8 @@ void layoutPaged(Document& d, bool spread) {
     // 段に分ける: 各段のページ（並べる順ではなくページの順）
     std::vector<std::vector<size_t>> rows;
     for (size_t i = 0; i < pages.size(); ++i) {
-        if (!spread || i == 0 || i % 2 == 1) rows.push_back({i});
+        const size_t k = cover ? i + 1 : i;   // 組の先頭になるのは k が偶数のページ
+        if (!spread || (cover && i == 0) || k % 2 == 0) rows.push_back({i});
         else rows.back().push_back(i);
     }
     d.rowFirstPage.clear();
@@ -122,14 +124,16 @@ void layoutPaged(Document& d, bool spread) {
         b.height = rowH + kPageGap + (r + 1 == rows.size() ? kPageGap : 0.0f);
         b.dl.page = Size{docW, b.height};
         d.rowFirstPage.push_back(static_cast<int>(rows[r].front()));
-        for (size_t i : rows[r]) {
+        for (size_t slot = 0; slot < rows[r].size(); ++slot) {
+            const size_t i = rows[r][slot];
             page::Page& pg = pages[i];
             const float pw = pg.dl.page.w, ph = pg.dl.page.h;
             float ox = (docW - pw) * 0.5f;
             if (spread) {
-                // 奇数ページ（1 始まり）は横組みなら右、縦組みなら左。見開きの綴じ目（中央）に寄せる
-                const bool odd = (i + 1) % 2 == 1;
-                const bool right = rtl ? !odd : odd;
+                // 組の先のページは読む順の先の側（横組みは左、縦組みは右）。単独の表紙は反対側。綴じ目（中央）に寄せる
+                const bool coverPage = cover && i == 0;
+                const bool first = slot == 0 && !coverPage;
+                const bool right = rtl ? first : !first;
                 ox = right ? mid : mid - pw;
             }
             const float oy = kPageGap;
@@ -177,7 +181,7 @@ md::Value effectiveOverrides(const LoadOptions& lo) {
 /// 全文を組み直す（幅を変えたとき。シェイピングはキャッシュから）
 void relayoutFull(Document& d, const LoadOptions& lo) {
     if (d.paged) {
-        layoutPaged(d, lo.spread);   // ページは判型の大きさで組むので、窓の幅には従わない
+        layoutPaged(d, lo.spread, lo.spreadCover);   // ページは判型の大きさで組むので、窓の幅には従わない
         return;
     }
     const page::PageMaster master = masterFor(d.baseMaster, lo);
@@ -267,7 +271,7 @@ Document loadDocument(const std::string& path, const LoadOptions& lo) {
 
     d.baseMaster = d.conv->pageSequence().master;
     if (lo.paged) {
-        layoutPaged(d, lo.spread);
+        layoutPaged(d, lo.spread, lo.spreadCover);
         return d;
     }
     // 連続モードは横組み 1 段だけ（縦組み・段組の文書はページ表示で見る）
