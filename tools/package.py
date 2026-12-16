@@ -405,6 +405,10 @@ def installer_macos(cache, build, exe, out_dir, arch, version):
 
 
 def main():
+    # 日本語の print が Windows の CI（標準出力が cp1252）で UnicodeEncodeError になるので UTF-8 にする
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("build", help="ビルドのフォルダ（build/<preset>）")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"), help="出力先（既定 dist/）")

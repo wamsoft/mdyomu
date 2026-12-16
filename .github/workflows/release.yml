@@ -46,6 +46,7 @@ jobs:
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+      PYTHONUTF8: "1"          # Windows の CI で Python の入出力を UTF-8 に（日本語の print が cp1252 で落ちる）
     steps:
       - uses: actions/checkout@v4
 
