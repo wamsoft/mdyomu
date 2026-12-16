@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- mdyomu のアイコン: 縦書きの行が並ぶ紙と、しおり。tools/make_icons.py で ico / icns / png にする -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34508f"/>
+      <stop offset="1" stop-color="#1f2f5c"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eef1f6"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <!-- 紙（右上を折る） -->
+  <path d="M262 176 H668 L790 298 V808 Q790 848 750 848 H262 Q222 848 222 808 V216 Q222 176 262 176 Z" fill="url(#paper)"/>
+  <path d="M668 176 V258 Q668 298 708 298 H790 Z" fill="#c9d1e0"/>
+  <!-- 縦書きの行（右から左へ。いちばん右は見出しの色） -->
+  <g stroke-linecap="round" stroke-width="44">
+    <line x1="700" y1="370" x2="700" y2="760" stroke="#c8102e"/>
+    <line x1="598" y1="260" x2="598" y2="760" stroke="#2d3748"/>
+    <line x1="496" y1="260" x2="496" y2="690" stroke="#2d3748"/>
+    <line x1="394" y1="260" x2="394" y2="760" stroke="#2d3748"/>
+  </g>
+  <!-- しおり -->
+  <path d="M282 150 H342 V420 L312 392 L282 420 Z" fill="#c8102e"/>
+</svg>

@@ -39,6 +39,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\mdyomu.exe
+SetupIconFile=..\icon\mdyomu.ico
 #ifdef HasLicense
 LicenseFile={#SourceDir}\licenses\LICENSE-mdyomu.txt
 #endif

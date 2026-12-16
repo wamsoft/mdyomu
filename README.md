@@ -36,6 +36,7 @@ make package       # 配布物を dist/ に（Windows: zip、macOS: mdyomu.app �
 - Windows のインストーラは任意で .md の「プログラムから開く」に加える（既定のアプリは変えない）。アンインストールで消える
 - リリースは GitHub Actions の `release`（手動で走らせると artifact、タグ `v*` を push すると Release の下書きに付く）。
   macOS 版は ad-hoc 署名だけで公証していない（初回は右クリック →「開く」）。Windows も署名していない
+- アイコンは `packaging/icon/mdyomu.svg`。直したら `python tools/make_icons.py`（Inkscape と Pillow が要る）で ico / icns / png を作り直してコミットする
 
 ## 安全のための制限
 

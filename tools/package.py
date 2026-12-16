@@ -286,6 +286,7 @@ def stage_tree(cache, build, exe, stage, osname, version, kind):
             plist = f.read().replace("{version}", version)
         with open(os.path.join(app, "Info.plist"), "w", encoding="utf-8", newline="\n") as f:
             f.write(plist)
+        shutil.copy2(os.path.join(ROOT, "packaging", "icon", "mdyomu.icns"), os.path.join(app, "Resources"))
         check_macos_minos(exe, plist)
         write_readme(os.path.join(stage, "README.txt"), version, osname, kind)
         if shutil.which("codesign"):
@@ -295,6 +296,8 @@ def stage_tree(cache, build, exe, stage, osname, version, kind):
     shutil.copy2(exe, os.path.join(stage, os.path.basename(exe)))
     copy_data(cache, os.path.join(stage, "data"))
     copy_licenses(cache, build, os.path.join(stage, "licenses"))
+    if osname == "linux":   # 窓のアイコン（Windows は実行ファイルの資源、macOS は .app の icns）
+        shutil.copy2(os.path.join(ROOT, "packaging", "icon", "mdyomu.png"), os.path.join(stage, "data"))
     write_readme(os.path.join(stage, "README.txt"), version, osname, kind)
     if kind == "portable":
         shutil.copy2(os.path.join(ROOT, "packaging", "portable.txt"), os.path.join(stage, "portable.txt"))
@@ -366,6 +369,9 @@ def installer_linux(cache, build, exe, out_dir, arch, version):
     apps = os.path.join(root, "usr", "share", "applications")
     os.makedirs(apps)
     shutil.copy2(os.path.join(ROOT, "packaging", "linux", "mdyomu.desktop"), apps)
+    icons = os.path.join(root, "usr", "share", "icons", "hicolor", "256x256", "apps")
+    os.makedirs(icons)
+    shutil.copy2(os.path.join(ROOT, "packaging", "icon", "mdyomu.png"), icons)
     doc = os.path.join(root, "usr", "share", "doc", "mdyomu")
     os.makedirs(doc)
     shutil.copy2(os.path.join(root, "opt", "mdyomu", "licenses", "THIRD-PARTY.txt"), os.path.join(doc, "copyright"))

@@ -16,6 +16,7 @@
 #include "marks.hpp"
 #include "tiles.hpp"
 #include "typeset/backend/raster.hpp"
+#include "typeset/image/image.hpp"
 #include "typeset/text/utf.hpp"
 #include "ui_layer.hpp"
 
@@ -225,6 +226,19 @@ void App::init(bool hidden) {
     win_ = SDL_CreateWindow("mdyomu", opt_.viewW, opt_.viewH, flags);
     if (!win_) throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());
     SDL_SetWindowMinimumSize(win_, 560, 360);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // Linux: 窓のアイコン（Windows は実行ファイルの資源、macOS は .app の icns を OS が使う）。cwd はデータの根
+    for (const char* p : {"data/mdyomu.png", "packaging/icon/mdyomu.png"}) {
+        if (auto img = typeset::image::loadFile(p)) {
+            if (SDL_Surface* s = SDL_CreateSurfaceFrom(img->width, img->height, SDL_PIXELFORMAT_RGBA32, img->rgba.data(),
+                                                       img->width * 4)) {
+                SDL_SetWindowIcon(win_, s);
+                SDL_DestroySurface(s);
+            }
+            break;
+        }
+    }
+#endif
     ren_ = SDL_CreateRenderer(win_, nullptr);
     if (!ren_) throw std::runtime_error(std::string("SDL_CreateRenderer: ") + SDL_GetError());
     SDL_SetRenderVSync(ren_, 1);

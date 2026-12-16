@@ -6,6 +6,7 @@ GenericName[ja]=Markdown ビューワー
 Comment=Read Markdown typeset with jtypeset
 Comment[ja]=Markdown を日本語組版で読む
 Exec=mdyomu %f
+Icon=mdyomu
 Terminal=false
 Categories=Office;Viewer;
 MimeType=text/markdown;text/x-markdown;
