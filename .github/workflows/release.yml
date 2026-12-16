@@ -133,7 +133,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
-          f=$(ls "$GITHUB_WORKSPACE"/dist/mdyomu-*.zip "$GITHUB_WORKSPACE"/dist/mdyomu-*.tar.gz 2>/dev/null | head -1)
+          # 配置版は OS で zip か tar.gz のどちらか（ls で無い方を挙げると pipefail で止まるので glob で選ぶ）
+          shopt -s nullglob
+          archives=("$GITHUB_WORKSPACE"/dist/mdyomu-*.zip "$GITHUB_WORKSPACE"/dist/mdyomu-*.tar.gz)
+          f="${archives[0]:?no portable archive in dist/}"
+          echo "archive: $f"
           case "$f" in *.zip) unzip -q "$f" ;; *) tar xzf "$f" ;; esac
           exe=$(find . -type f \( -name mdyomu.exe -o -path '*/MacOS/mdyomu' -o -name mdyomu \) | head -1)
           echo "exe: $exe"
