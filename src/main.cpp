@@ -68,7 +68,7 @@ fs::path findRoot() {
         std::error_code ec;
         if (fs::exists(c / "data" / "mdyomu.pkb", ec)) return c;
     }
-    throw std::runtime_error("data/mdyomu.pkb not found (run from the repository root or next to data/)");
+    throw std::runtime_error("data/mdyomu.pkb not found (run from the repository root, or keep data/ next to the executable)");
 }
 
 int run(int argc, char** argv) {
@@ -144,6 +144,21 @@ int run(int argc, char** argv) {
     const fs::path root = findRoot();
     fs::current_path(root);
     o.uiPackage = pathString(root / "data" / "mdyomu.pkb");
+    // 配置版（zip を展開しただけ）は portable.txt を同梱し、状態をこのフォルダの settings/ に置く（ユーザーのフォルダを汚さない）
+    {
+        std::error_code ec;
+        if (fs::exists(root / "portable.txt", ec)) o.prefDir = pathString(root / "settings");
+    }
+    // 配布物には MicroTeX（数式）の資源を data/microtex_res に入れる（ビルドしたツリーではビルドのときの場所が既定）
+    {
+        std::error_code ec;
+        const fs::path res = root / "data" / "microtex_res";
+        if (!o.load.overrides.has("math") && fs::is_directory(res, ec)) {
+            typeset::md::Value math = typeset::md::Value::makeMap();
+            math.set("res_dir", typeset::md::Value::makeString(pathString(res)));
+            o.load.overrides.set("math", math);
+        }
+    }
     for (const char* f : {"data/NotoSansJP-Regular.otf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc",
                           "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
                           "/System/Library/Fonts/Apple Symbols.ttf",   // ▾ ▸ など（Noto Sans JP にもヒラギノにも無い）

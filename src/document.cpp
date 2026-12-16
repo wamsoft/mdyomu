@@ -264,7 +264,9 @@ Document loadDocument(const std::string& path, const LoadOptions& lo) {
     const auto abs = std::filesystem::u8path(d.path);
 
     auto t0 = Clock::now();
-    d.conv = std::make_shared<md::Converter>(md::Options{}, pathString(abs.parent_path()), effectiveOverrides(lo));
+    // 開く文書は信頼できないものとして扱う（外部コマンドのハンドラ・文書の外のネットワークのパス・大きすぎるファイルを使わない）
+    d.conv = std::make_shared<md::Converter>(md::Options{}, pathString(abs.parent_path()), effectiveOverrides(lo),
+                                             md::Safety::untrusted());
     d.conv->convert(md);
     d.convertMs = msSince(t0);
     for (const std::string& w : d.conv->warnings()) logError("mdyomu: warning: " + w);
@@ -294,7 +296,7 @@ std::string exportPdf(const std::string& path, const LoadOptions& lo, const std:
         std::string md;
         if (!md::readFileBytes(path, md)) return "cannot read " + path;
         const auto abs = std::filesystem::absolute(std::filesystem::u8path(path));
-        md::Converter conv(md::Options{}, pathString(abs.parent_path()), ov);
+        md::Converter conv(md::Options{}, pathString(abs.parent_path()), ov, md::Safety::untrusted());
         conv.convert(md);
         const std::vector<page::Page> pages = conv.layout();
         backend::PdfWriter w;

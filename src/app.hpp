@@ -14,6 +14,7 @@ struct AppOptions {
     LoadOptions load;
     float zoom = 1.0f;
     bool reflow = true;          ///< 窓の幅で組み直す
+    std::string prefDir;         ///< 状態（state.json）を置くフォルダ（空 = SDL_GetPrefPath。配置版は portable.txt の隣の settings/）
     std::string find;            ///< 起動時に検索する文字列
     bool findList = false;       ///< 起動時に検索結果の一覧を出す
     std::string lang;            ///< UI の言語（auto / ja / en。空 = 設定のまま）

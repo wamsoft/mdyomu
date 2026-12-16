@@ -1,0 +1,169 @@
+# 配布物を作る。OS ごとに配置版（展開して置くだけ）とインストーラ版の 2 つ
+#   Windows: zip / setup.exe（Inno Setup）  macOS: .app の zip / .dmg（arm64・x64）  Linux: tar.gz / .deb
+#
+# - 手動（Actions の画面の "Run workflow"）: 3 OS でビルドして配布物を artifact に上げる
+# - タグ v* を push: 同じものを作り、GitHub の Release（下書き）に付ける。版はタグから取る（v0.1.0 → 0.1.0）
+#
+# 中身は tools/package.py（フォント・UI・MicroTeX の資源・使用許諾を data/ と licenses/ に入れる）。
+# Rust のクレートの使用許諾を集めるのに cargo を使う（SDK を作るのと同じ）。
+# macOS は ad-hoc 署名だけ（公証は後）。初回は右クリック →「開く」
+
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            preset: x64-windows
+            rust_target: x86_64-pc-windows-msvc
+          - os: ubuntu-22.04          # glibc 2.35 以降で動く（新しいランナーで作ると古い配布で動かない）
+            preset: x64-linux
+            rust_target: x86_64-unknown-linux-gnu
+          - os: macos-15
+            preset: arm64-osx
+            rust_target: aarch64-apple-darwin
+          # Intel 版は Apple Silicon のランナーでクロスビルドする（Intel のランナーは少なく待ちが長い）
+          - os: macos-15
+            preset: x64-osx
+            rust_target: x86_64-apple-darwin
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES=x86_64
+    runs-on: ${{ matrix.os }}
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Export GitHub Actions cache environment variables (vcpkg binary cache)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build autoconf automake libtool pkg-config \
+            libx11-dev libxft-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxinerama-dev \
+            libwayland-dev libxkbcommon-dev libegl1-mesa-dev libdecor-0-dev
+
+      - name: macOS packages
+        if: runner.os == 'macOS'
+        run: brew install ninja autoconf automake libtool pkg-config
+
+      - name: Windows packages
+        if: runner.os == 'Windows'
+        run: choco install ninja -y
+
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgJsonGlob: vcpkg.json
+          runVcpkgInstall: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Rust (PocketJS SDK)
+        shell: bash
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target ${{ matrix.rust_target }}
+          rustup default 1.98.1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fonts
+        run: python data/download_fonts.py
+
+      # Windows の Git Bash では /usr/bin/link.exe（coreutils）が MSVC の link.exe より先に見つかり、PocketJS SDK の cargo が
+      # それで繋ごうとして失敗する。構成とビルドは pwsh で走らせる（3 OS の runner にある）
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset ${{ matrix.preset }} ${{ matrix.cmake_args }}
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build/${{ matrix.preset }} --config Release
+
+      - name: Version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="$(grep -oE 'project\(mdyomu VERSION [0-9.]+' CMakeLists.txt | awk '{print $3}')-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Package
+        shell: bash
+        run: python tools/package.py build/${{ matrix.preset }} --out dist --version ${{ steps.ver.outputs.version }}
+
+      # 配布物を展開して、リポジトリの外から窓を作らずに 1 画面を組む（data/ が配布物の中から見つかるか）
+      - name: Smoke test
+        if: matrix.preset != 'x64-osx'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          f=$(ls "$GITHUB_WORKSPACE"/dist/mdyomu-*.zip "$GITHUB_WORKSPACE"/dist/mdyomu-*.tar.gz 2>/dev/null | head -1)
+          case "$f" in *.zip) unzip -q "$f" ;; *) tar xzf "$f" ;; esac
+          exe=$(find . -type f \( -name mdyomu.exe -o -path '*/MacOS/mdyomu' -o -name mdyomu \) | head -1)
+          echo "exe: $exe"
+          "$exe" --snapshot "$GITHUB_WORKSPACE/dist/smoke-${{ matrix.preset }}.png" --view 1000x700
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mdyomu-${{ matrix.preset }}
+          path: |
+            dist/mdyomu-*.zip
+            dist/mdyomu-*.tar.gz
+            dist/mdyomu-*-setup.exe
+            dist/mdyomu-*.dmg
+            dist/mdyomu_*.deb
+            dist/smoke-*.png
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "mdyomu ${GITHUB_REF_NAME#v}" \
+            --notes "macOS 版は署名・公証していません。初回は右クリック →「開く」で起動してください。" \
+            dist/mdyomu-*.zip dist/mdyomu-*.tar.gz dist/mdyomu-*-setup.exe dist/mdyomu-*.dmg dist/mdyomu_*.deb

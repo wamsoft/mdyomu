@@ -9,3 +9,5 @@ ui/node_modules/
 ui/dist/
 snap*.png
 ui/.pocket/
+data/licenses/
+dist/

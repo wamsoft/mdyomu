@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""
+mdyomu の配布物を作る（ビルド済みのツリーから）。
+
+    python tools/package.py build/x64-windows              # 配置版とインストーラ版の両方を dist/ に
+    python tools/package.py build/x64-windows --kind portable
+    python tools/package.py build/arm64-osx --version 0.1.0
+
+作るもの（<v> は版、<a> は x64 / arm64）:
+
+    配置版（展開して置くだけで動く）
+      Windows  mdyomu-<v>-windows-<a>.zip      mdyomu.exe・data/・licenses/・README.txt・portable.txt
+      Linux    mdyomu-<v>-linux-<a>.tar.gz     同上（mdyomu）
+      macOS    mdyomu-<v>-macos-<a>.zip        mdyomu.app（どこに置いてもよい）
+    インストーラ版
+      Windows  mdyomu-<v>-windows-<a>-setup.exe  Inno Setup（packaging/windows/mdyomu.iss。iscc が要る）
+      Linux    mdyomu_<v>_<amd64|arm64>.deb      /opt/mdyomu・/usr/bin/mdyomu・.desktop（dpkg-deb が要る）
+      macOS    mdyomu-<v>-macos-<a>.dmg          mdyomu.app と Applications への別名（hdiutil が要る）
+
+配置版は portable.txt を同梱し、設定を同じフォルダの settings/ に置く（ユーザーのフォルダに書かない）。
+インストーラ版と macOS は OS の決まった場所（%APPDATA% / ~/Library/Application Support / ~/.local/share）に置く。
+
+data/ には UI（mdyomu.pkb）・ようこそ（welcome*.md）・フォント（download_fonts.py で取ったもの）・MicroTeX の資源
+（microtex_res。数式）を入れる。licenses/ にはフォントの OFL、vcpkg のライブラリの copyright、組み込んだソース
+（jtypeset・glyphware・kzpocket と同梱の QuickJS-NG・PocketJS・FetchContent のもの）の LICENSE、PocketJS の実行時
+ライブラリに入る Rust のクレートの使用許諾（tools/rust_licenses.py。cargo が要る）を集め、THIRD-PARTY.txt に一覧を書く。
+"""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# 配布に要るフォント（無ければ download_fonts.py を走らせる）
+FONTS = [
+    "NotoSerifJP-Regular.otf",
+    "NotoSerifJP-Bold.otf",
+    "NotoSansJP-Regular.otf",
+    "NotoSansJP-Bold.otf",
+    "Noto-COLRv1.ttf",
+]
+LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENSE.TXT", "COPYING", "License.txt", "license.txt")
+
+
+def die(msg):
+    print(f"package: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def warn(msg):
+    print(f"package: warning: {msg}", file=sys.stderr)
+
+
+def read_cache(build):
+    cache = {}
+    path = os.path.join(build, "CMakeCache.txt")
+    if not os.path.exists(path):
+        die(f"{path} が無い（先に cmake --preset でビルドする）")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = re.match(r"^([A-Za-z0-9_]+):[A-Z]+=(.*)$", line.rstrip("\n"))
+            if m:
+                cache[m.group(1)] = m.group(2)
+    return cache
+
+
+def project_version():
+    with open(os.path.join(ROOT, "CMakeLists.txt"), encoding="utf-8") as f:
+        m = re.search(r"project\(mdyomu VERSION ([0-9.]+)", f.read())
+    return m.group(1) if m else "0.0.0"
+
+
+def find_exe(build):
+    for sub in ("Release", ""):
+        for name in ("mdyomu.exe", "mdyomu"):
+            p = os.path.join(build, sub, name)
+            if os.path.isfile(p):
+                return p
+    die(f"{build} に mdyomu が無い（Release でビルドする）")
+
+
+def platform_name(cache):
+    triplet = cache.get("VCPKG_TARGET_TRIPLET", "")
+    arch = "arm64" if triplet.startswith("arm64") else "x64"
+    if "windows" in triplet or sys.platform == "win32":
+        return "windows", arch
+    if "osx" in triplet or sys.platform == "darwin":
+        return "macos", arch
+    return "linux", arch
+
+
+# --------------------------------------------------------------------------------------------- 使用許諾
+
+def first_license(d):
+    for n in LICENSE_NAMES:
+        p = os.path.join(d, n)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def pocket_sdk_dir(cache, build):
+    for d in (cache.get("MDYOMU_POCKET_SDK_DIR", ""), os.path.join(build, "pocket-sdk")):
+        if d and os.path.isfile(os.path.join(d, "sdk-manifest.json")):
+            return d
+    return None
+
+
+def copy_licenses(cache, build, dest):
+    """licenses/ を作り、THIRD-PARTY.txt（名前と使用許諾のファイルの対応）を書く"""
+    os.makedirs(dest, exist_ok=True)
+    entries = []   # (名前, ファイル名, 説明)
+
+    def put(name, src, note=""):
+        fname = f"{name}.txt"
+        shutil.copy2(src, os.path.join(dest, fname))
+        entries.append((name, fname, note))
+
+    # mdyomu 自身
+    own = first_license(ROOT)
+    if own:
+        shutil.copy2(own, os.path.join(dest, "LICENSE-mdyomu.txt"))
+    else:
+        warn("mdyomu の LICENSE が無い（リポジトリのルートに置く）")
+    # フォント
+    fonts = os.path.join(ROOT, "data", "licenses")
+    if os.path.isdir(fonts):
+        for name in sorted(os.listdir(fonts)):
+            put(os.path.splitext(name)[0], os.path.join(fonts, name), "font (SIL Open Font License 1.1)")
+    else:
+        warn("data/licenses が無い（python data/download_fonts.py を走らせる）")
+    # vcpkg のライブラリ
+    triplet = cache.get("VCPKG_TARGET_TRIPLET", "")
+    share = os.path.join(build, "vcpkg_installed", triplet, "share")
+    if os.path.isdir(share):
+        for pkg in sorted(os.listdir(share)):
+            c = os.path.join(share, pkg, "copyright")
+            if os.path.isfile(c):
+                put(pkg, c, "vcpkg")
+    # 組み込んだソース（ローカルの checkout か FetchContent）と、その中に同梱されたもの（external/ third_party/）
+    sources = {}
+    for key, name in (("TYPESET_DIR", "jtypeset"), ("GLYPHWARE_DIR", "glyphware"), ("KZPOCKET_DIR", "kzpocket"),
+                      ("POCKETJS_DIR", "pocketjs")):
+        if cache.get(key) and os.path.isdir(cache[key]):
+            sources[name] = cache[key]
+    deps = cache.get("FETCHCONTENT_BASE_DIR", os.path.join(build, "_deps"))
+    if os.path.isdir(deps):
+        for d in sorted(os.listdir(deps)):
+            if d.endswith("-src"):
+                sources.setdefault(d[:-4], os.path.join(deps, d))
+    vendored = {}
+    for name, src in list(sources.items()):
+        for sub in ("external", "third_party"):
+            base = os.path.join(src, sub)
+            if os.path.isdir(base):
+                for d in sorted(os.listdir(base)):
+                    if os.path.isdir(os.path.join(base, d)) and d not in sources:
+                        vendored[d] = (os.path.join(base, d), name)
+    for name, src in sources.items():
+        lic = first_license(src)
+        if lic:
+            put(name, lic, "source")
+        else:
+            warn(f"{name} の LICENSE が見つからない（{src}）")
+    for name, (src, parent) in vendored.items():
+        lic = first_license(src)
+        if lic:
+            put(name, lic, f"source (bundled in {parent})")
+        else:   # 使用許諾の無い同梱物は親（同じ作者の写し）の使用許諾に含まれるとみなす
+            print(f"package: note: {parent} に同梱の {name} は LICENSE が無い（{parent} の使用許諾に含まれるとみなす）")
+    # PocketJS の実行時ライブラリ（Rust）に入るクレート
+    sdk = pocket_sdk_dir(cache, build)
+    pocketjs = sources.get("pocketjs")
+    if sdk and pocketjs and shutil.which("cargo"):
+        out = os.path.join(dest, "pocketjs-rust-crates.txt")
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "rust_licenses.py"), pocketjs,
+                            os.path.join(sdk, "sdk-manifest.json"), out])
+        if r.returncode == 0:
+            entries.append(("pocketjs-rust-crates", "pocketjs-rust-crates.txt", "Rust crates in the PocketJS runtime"))
+        else:
+            warn("Rust のクレートの使用許諾を集められなかった")
+    else:
+        warn("Rust のクレートの使用許諾を集められない（PocketJS の SDK・ソース・cargo のどれかが無い）")
+
+    with open(os.path.join(dest, "THIRD-PARTY.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("mdyomu includes the following third-party software and fonts.\n"
+                "mdyomu は次のソフトウェアとフォントを含みます。各使用許諾は同じフォルダのファイルにあります。\n\n")
+        for name, fname, note in sorted(entries):
+            f.write(f"  {name:<28} {fname:<36} {note}\n")
+        f.write("\nPortions of this software are copyright (C) The FreeType Project (https://freetype.org).\n"
+                "All rights reserved.\n")
+
+
+# --------------------------------------------------------------------------------------------- 中身
+
+def copy_data(cache, dest):
+    data = os.path.join(ROOT, "data")
+    os.makedirs(dest, exist_ok=True)
+    for name in ("mdyomu.pkb", "welcome.md", "welcome.en.md"):
+        shutil.copy2(os.path.join(data, name), os.path.join(dest, name))
+    missing = [f for f in FONTS if not os.path.isfile(os.path.join(data, f))]
+    if missing:
+        die(f"フォントが無い: {', '.join(missing)}（python data/download_fonts.py）")
+    for f in FONTS:
+        shutil.copy2(os.path.join(data, f), os.path.join(dest, f))
+    res = cache.get("TYPESET_MICROTEX_RES_DIR", "")
+    if res and os.path.isdir(res):
+        shutil.copytree(res, os.path.join(dest, "microtex_res"), dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("*.tex", "RES_README"))
+    else:   # 数式はビューワーの既定（MicroTeX）で組むので、資源の無い配布物は作らない
+        die("MicroTeX の資源が無い（TYPESET_MICROTEX_RES_DIR。vcpkg の feature microtex でビルドする）")
+
+
+def write_readme(path, version, osname, kind):
+    with open(os.path.join(ROOT, "packaging", "README.txt"), encoding="utf-8") as f:
+        text = f.read()
+    start = {
+        "windows": {"portable": "mdyomu.exe", "installer": "スタートメニューの mdyomu / Start menu → mdyomu"},
+        "linux": {"portable": "./mdyomu [file.md | folder]", "installer": "mdyomu [file.md | folder]"},
+        "macos": {"portable": "mdyomu.app", "installer": "mdyomu.app"},
+    }[osname][kind]
+    if kind == "portable" and osname != "macos":
+        prefs = ("このフォルダの settings/（portable.txt を消すと OS の決まった場所）\n"
+                 "  settings/ in this folder (delete portable.txt to use the OS location)")
+    else:
+        prefs = {
+            "windows": "%APPDATA%\\wamsoft\\mdyomu\\",
+            "macos": "~/Library/Application Support/wamsoft/mdyomu/",
+            "linux": "~/.local/share/wamsoft/mdyomu/",
+        }[osname]
+    text = text.replace("{version}", version).replace("{start}", start).replace("{prefs}", prefs)
+    with open(path, "w", encoding="utf-8", newline="\r\n" if osname == "windows" else "\n") as f:
+        f.write(text)
+
+
+def stage_tree(cache, build, exe, stage, osname, version, kind):
+    """配布物の中身を stage に組み立てる（macOS は stage/mdyomu.app）"""
+    if os.path.exists(stage):
+        shutil.rmtree(stage)
+    os.makedirs(stage)
+    if osname == "macos":
+        app = os.path.join(stage, "mdyomu.app", "Contents")
+        os.makedirs(os.path.join(app, "MacOS"))
+        shutil.copy2(exe, os.path.join(app, "MacOS", "mdyomu"))
+        copy_data(cache, os.path.join(app, "Resources", "data"))
+        copy_licenses(cache, build, os.path.join(app, "Resources", "licenses"))
+        with open(os.path.join(ROOT, "packaging", "macos", "Info.plist"), encoding="utf-8") as f:
+            plist = f.read().replace("{version}", version)
+        with open(os.path.join(app, "Info.plist"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(plist)
+        write_readme(os.path.join(stage, "README.txt"), version, osname, kind)
+        if shutil.which("codesign"):
+            # ad-hoc 署名（arm64 は署名の無いバイナリを動かせない。公証は後）
+            subprocess.run(["codesign", "--force", "--deep", "-s", "-", os.path.join(stage, "mdyomu.app")], check=True)
+        return
+    shutil.copy2(exe, os.path.join(stage, os.path.basename(exe)))
+    copy_data(cache, os.path.join(stage, "data"))
+    copy_licenses(cache, build, os.path.join(stage, "licenses"))
+    write_readme(os.path.join(stage, "README.txt"), version, osname, kind)
+    if kind == "portable":
+        shutil.copy2(os.path.join(ROOT, "packaging", "portable.txt"), os.path.join(stage, "portable.txt"))
+
+
+# --------------------------------------------------------------------------------------------- 包む
+
+def make_zip(src_dir, out):
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for dirpath, _, files in os.walk(src_dir):
+            for name in sorted(files):
+                full = os.path.join(dirpath, name)
+                rel = os.path.relpath(full, os.path.dirname(src_dir))
+                info = zipfile.ZipInfo.from_file(full, rel)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with open(full, "rb") as f:
+                    z.writestr(info, f.read())
+
+
+def portable(cache, build, exe, out_dir, osname, arch, version):
+    stem = f"mdyomu-{version}-{osname}-{arch}"
+    stage = os.path.join(out_dir, stem)
+    stage_tree(cache, build, exe, stage, osname, version, "portable")
+    if osname == "linux":
+        out = os.path.join(out_dir, stem + ".tar.gz")
+        with tarfile.open(out, "w:gz") as t:
+            t.add(stage, arcname=stem)
+    else:
+        out = os.path.join(out_dir, stem + ".zip")
+        if os.path.exists(out):
+            os.remove(out)
+        if osname == "macos" and shutil.which("ditto"):
+            # ditto は実行属性・署名の拡張属性を保ったまま zip にする
+            subprocess.run(["ditto", "-c", "-k", "--keepParent", stage, out], check=True)
+        else:
+            make_zip(stage, out)
+    return out
+
+
+def installer_windows(cache, build, exe, out_dir, arch, version):
+    iscc = shutil.which("iscc") or shutil.which("ISCC")
+    for p in (r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe", r"C:\Program Files\Inno Setup 6\ISCC.exe"):
+        if not iscc and os.path.isfile(p):
+            iscc = p
+    if not iscc:
+        warn("Inno Setup（iscc）が無いのでインストーラを作らない")
+        return None
+    stage = os.path.join(out_dir, f"mdyomu-{version}-windows-{arch}-setup")
+    stage_tree(cache, build, exe, stage, "windows", version, "installer")
+    args = [iscc, "/Q", f"/DAppVersion={version}", f"/DSourceDir={stage}", f"/DOutputDir={out_dir}"]
+    if os.path.isfile(os.path.join(stage, "licenses", "LICENSE-mdyomu.txt")):
+        args.append("/DHasLicense=1")
+    args.append(os.path.join(ROOT, "packaging", "windows", "mdyomu.iss"))
+    subprocess.run(args, check=True)
+    return os.path.join(out_dir, f"mdyomu-{version}-windows-{arch}-setup.exe")
+
+
+def installer_linux(cache, build, exe, out_dir, arch, version):
+    if not shutil.which("dpkg-deb"):
+        warn("dpkg-deb が無いので .deb を作らない")
+        return None
+    debarch = "arm64" if arch == "arm64" else "amd64"
+    root = os.path.join(out_dir, f"mdyomu_{version}_{debarch}")
+    if os.path.exists(root):
+        shutil.rmtree(root)
+    stage_tree(cache, build, exe, os.path.join(root, "opt", "mdyomu"), "linux", version, "installer")
+    os.makedirs(os.path.join(root, "usr", "bin"))
+    os.symlink("/opt/mdyomu/mdyomu", os.path.join(root, "usr", "bin", "mdyomu"))
+    apps = os.path.join(root, "usr", "share", "applications")
+    os.makedirs(apps)
+    shutil.copy2(os.path.join(ROOT, "packaging", "linux", "mdyomu.desktop"), apps)
+    doc = os.path.join(root, "usr", "share", "doc", "mdyomu")
+    os.makedirs(doc)
+    shutil.copy2(os.path.join(root, "opt", "mdyomu", "licenses", "THIRD-PARTY.txt"), os.path.join(doc, "copyright"))
+    os.makedirs(os.path.join(root, "DEBIAN"))
+    size_kb = sum(os.path.getsize(os.path.join(d, n)) for d, _, fs in os.walk(root) for n in fs
+                  if not os.path.islink(os.path.join(d, n))) // 1024
+    with open(os.path.join(ROOT, "packaging", "linux", "control"), encoding="utf-8") as f:
+        control = f.read().replace("{version}", version).replace("{arch}", debarch).replace("{size}", str(size_kb))
+    with open(os.path.join(root, "DEBIAN", "control"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(control)
+    out = root + ".deb"
+    subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", root, out], check=True)
+    return out
+
+
+def installer_macos(cache, build, exe, out_dir, arch, version):
+    if not shutil.which("hdiutil"):
+        warn("hdiutil が無いので .dmg を作らない")
+        return None
+    stem = f"mdyomu-{version}-macos-{arch}"
+    stage = os.path.join(out_dir, stem + "-dmg")
+    stage_tree(cache, build, exe, stage, "macos", version, "installer")
+    os.symlink("/Applications", os.path.join(stage, "Applications"))
+    out = os.path.join(out_dir, stem + ".dmg")
+    if os.path.exists(out):
+        os.remove(out)
+    subprocess.run(["hdiutil", "create", "-volname", "mdyomu", "-srcfolder", stage, "-ov", "-format", "UDZO", out],
+                   check=True)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("build", help="ビルドのフォルダ（build/<preset>）")
+    ap.add_argument("--out", default=os.path.join(ROOT, "dist"), help="出力先（既定 dist/）")
+    ap.add_argument("--version", default=None, help="版（既定は CMakeLists.txt の project VERSION）")
+    ap.add_argument("--kind", choices=("all", "portable", "installer"), default="all")
+    args = ap.parse_args()
+
+    build = os.path.abspath(args.build)
+    cache = read_cache(build)
+    version = args.version or project_version()
+    osname, arch = platform_name(cache)
+    exe = find_exe(build)
+    out_dir = os.path.abspath(args.out)
+    os.makedirs(out_dir, exist_ok=True)
+
+    made = []
+    if args.kind in ("all", "portable"):
+        made.append(portable(cache, build, exe, out_dir, osname, arch, version))
+    if args.kind in ("all", "installer"):
+        fn = {"windows": installer_windows, "linux": installer_linux, "macos": installer_macos}[osname]
+        made.append(fn(cache, build, exe, out_dir, arch, version))
+    for m in made:
+        if m:
+            print(m)
+
+
+if __name__ == "__main__":
+    main()

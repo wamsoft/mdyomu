@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include <cctype>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -401,6 +402,25 @@ void App::checkReflow() {
     relayout(next, 2);
 }
 
+namespace {
+
+/// URL のスキーム（小文字。無ければ空）。1 文字のもの（C: などのドライブ）はスキームとみなさない
+std::string urlScheme(const std::string& href) {
+    const size_t colon = href.find(':');
+    if (colon == std::string::npos || colon < 2) return {};
+    std::string s;
+    for (size_t i = 0; i < colon; ++i) {
+        const char c = href[i];
+        const bool ok = std::isalpha(static_cast<unsigned char>(c)) ||
+                        (i > 0 && (std::isdigit(static_cast<unsigned char>(c)) || c == '+' || c == '-' || c == '.'));
+        if (!ok) return {};
+        s += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+} // namespace
+
 void App::openLink(const std::string& href) {
     if (!href.empty() && href[0] == '#') {
         if (const auto y = view::anchorPosition(doc_.view->doc, href)) {
@@ -409,9 +429,17 @@ void App::openLink(const std::string& href) {
             logError("mdyomu: 文書内に無いリンク先: " + href);
         }
     } else if (!href.empty()) {
-        // 相対パスの Markdown（同じフォルダの別の文書へのリンク）はここで開く。#以降は開いたあとで飛ぶ
-        const bool scheme = href.find("://") != std::string::npos || href.rfind("mailto:", 0) == 0;
-        if (!scheme && doc_.view) {
+        // 文書は信頼できないものとして扱う。OS に渡す（SDL_OpenURL = Windows の ShellExecute）のは http / https / mailto
+        // だけにする。それ以外（file:、スキームの無いパス、exe・bat、独自のプロトコル）を渡すとプログラムが起動しうる
+        const std::string scheme = urlScheme(href);
+        if (scheme == "http" || scheme == "https" || scheme == "mailto") {
+            SDL_OpenURL(href.c_str());
+            return;
+        }
+        // 相対パスの Markdown（同じフォルダの別の文書へのリンク）はここで開く。#以降は開いたあとで飛ぶ。
+        // ネットワークのパス（\\host\share、//host）は触れない（Windows で SMB に繋ぎに行かない）
+        const bool network = href.size() >= 2 && (href[0] == '/' || href[0] == '\\') && (href[1] == '/' || href[1] == '\\');
+        if (scheme.empty() && !network && doc_.view) {
             const size_t hash = href.find('#');
             const std::string file = href.substr(0, hash);
             std::error_code ec;
@@ -427,7 +455,9 @@ void App::openLink(const std::string& href) {
                 return;
             }
         }
-        SDL_OpenURL(href.c_str());
+        notice_ = T("このリンクは開きません: ", "This link is not opened: ") + href;
+        noticeUntil_ = Clock::now() + std::chrono::seconds(4);
+        logError("mdyomu: 開かないリンク: " + href);
     }
 }
 
@@ -1174,7 +1204,11 @@ int App::run() {
     updateSize();
     if (!snapshot) {
         // 前回の状態（最近使ったもの・フォルダ・タブ・設定）。スナップショットでは読まない（毎回同じ絵にする）
-        if (char* pref = SDL_GetPrefPath("wamsoft", "mdyomu")) {
+        if (!opt_.prefDir.empty()) {
+            std::error_code ec;
+            fs::create_directories(fs::u8path(opt_.prefDir), ec);
+            lib_.load(fs::u8path(opt_.prefDir));
+        } else if (char* pref = SDL_GetPrefPath("wamsoft", "mdyomu")) {
             lib_.load(fs::u8path(pref));
             SDL_free(pref);
         }

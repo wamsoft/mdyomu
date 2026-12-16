@@ -50,7 +50,7 @@ ifneq ($(POCKET_SDK_DIR),)
 CMAKEOPT+=-DMDYOMU_POCKET_SDK_DIR=$(POCKET_SDK_DIR)
 endif
 
-.PHONY: all prebuild build clean run fontdata ui
+.PHONY: all prebuild build clean run fontdata ui package
 
 all: build
 
@@ -73,3 +73,7 @@ fontdata:
 # UI（ui/）を data/mdyomu.pkb にする（PocketJS の checkout は POCKETJS_DIR、既定は隣の ../pocketjs）
 ui:
 	sh tools/build_ui.sh $(POCKETJS_DIR)
+
+# 配布物（配置版とインストーラ版。dist/ に。README の「配布」）。先に make fontdata と make build
+package:
+	python3 tools/package.py $(BUILD_PATH)
