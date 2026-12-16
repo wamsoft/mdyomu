@@ -138,7 +138,7 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 
 | ライブラリ | 版 | 用途 | ライセンス |
 |---|---|---|---|
-| [jtypeset](https://github.com/wamsoft/jtypeset) | main | 組版（Markdown の変換・行分割・ページ組版・PDF） | MIT |
+| [jtypeset](https://github.com/wamsoft/jtypeset) | 7ef6a96（コミットに固定） | 組版（Markdown の変換・行分割・ページ組版・PDF） | MIT |
 | [glyphware](https://github.com/wamsoft/glyphware) | master | フォント層（FreeType + HarfBuzz の包み、SheenBidi） | MIT |
 | [kzpocket](https://github.com/wamsoft/kzpocket) | main | UI の実行環境（PocketJS の .pkb を動かす） | MIT |
 | [PocketJS](https://github.com/wamsoft/pocketjs)（fork、`krkrz-text-provider`） | — | UI の記述（Solid + Tailwind 風のクラス）とコンパイラ | MIT |
@@ -157,7 +157,7 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | アプリと UI のやりとり・設定 | MIT |
 | [Noto Sans / Serif JP](https://fonts.google.com/noto)、Noto Sans Symbols 2、Noto Color Emoji | — | 同梱のフォント | SIL OFL 1.1 |
 
-版は 2026-12 の時点のものです（vcpkg の baseline と、各リポジトリの取り込み元のブランチ）。配布物には各ライブラリとフォントの
+版は 2026-12 の時点のものです（vcpkg の baseline と、各リポジトリの取り込み元のコミット・ブランチ）。配布物には各ライブラリとフォントの
 使用許諾を `licenses/` に同梱しています（一覧は `licenses/THIRD-PARTY.txt`）。
 
 ---
@@ -168,6 +168,10 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 
 `VCPKG_ROOT` を設定しておきます。依存（jtypeset・glyphware・kzpocket・PocketJS）は、隣（`../typeset` など）か
 `local.mk` で指定した checkout があればそれを、無ければ GitHub から取ります。PocketJS の C SDK を作るのに bun と Rust（cargo）が要ります。
+
+GitHub から取るときの jtypeset は、コミットに固定しています（`CMakeLists.txt` の `MDYOMU_TYPESET_TAG`）。リリースを作り直しても
+同じものができるようにするためで、タグで作るリリースは固定されていないと止まります（`release` の `pins`）。
+上げるときは `make pin-typeset`（jtypeset の main の今のコミットに。`REV=<40 桁の hash>` で任意のコミット）で書き換えてコミットします。
 
 ```bash
 make fontdata      # Noto フォント → data/
