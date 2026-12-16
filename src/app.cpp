@@ -36,6 +36,13 @@ constexpr double kAnimateMs = 1000.0;  // 入力や状態が変わったあと U
 constexpr double kPollMs = 1000.0;     // 開いている文書の更新を見る間隔
 constexpr double kScanMs = 3000.0;     // フォルダの一覧を走査し直す間隔
 
+/// 左の欄に出すフォルダの名前。/ や C:\ のように名前の無いフォルダは、パスそのものを出す（空だと UI は「フォルダ無し」と見る）
+std::string folderLabel(const fs::path& folder) {
+    if (folder.empty()) return std::string();
+    const std::string name = pathString(folder.filename());
+    return name.empty() ? pathString(folder) : name;
+}
+
 Uint32 g_openEvent = 0;                // 開くダイアログの結果（data1 に new した std::string。code 1 = フォルダ）。
                                        // code 3 はフォルダの走査が終わった（data1 は無し）
 
@@ -762,7 +769,7 @@ json App::uiState() const {
                 {"sidebarWidth", kSidebar},
                 {"toc", toc_},
                 {"tab", lib_.tab},
-                {"folder", lib_.folder().empty() ? std::string() : pathString(lib_.folder().filename())},
+                {"folder", folderLabel(lib_.folder())},
                 {"files", files_},
                 {"recent", lib_.recentJson()},
                 {"current", currentHeading()},
