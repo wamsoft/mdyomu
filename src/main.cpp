@@ -52,9 +52,11 @@ const char* kUsage =
     "  --view WxH            --snapshot の窓の大きさ（ポイント。既定 1280x800）\n"
     "  --scroll PT           --snapshot の表示位置（文書の上端からの pt）\n";
 
-/// data/（UI のパッケージとフォント）のあるフォルダを探す: 今のフォルダ、実行ファイルの場所とその親（ビルドフォルダから動かすとき）
+/// data/（UI のパッケージとフォント）のあるフォルダを探す: 実行ファイルの場所とその親（ビルドフォルダから動かすとき）。
+/// 今のフォルダは見ない（.md を関連付けで開くと今のフォルダが文書のフォルダになることがあり、そこに置かれた
+/// data/mdyomu.pkb・フォント・portable.txt を読んでしまう）
 fs::path findRoot() {
-    std::vector<fs::path> candidates{fs::current_path()};
+    std::vector<fs::path> candidates;
     if (const char* base = SDL_GetBasePath()) {
         fs::path p = fs::u8path(base);
         for (int i = 0; i < 6 && !p.empty(); ++i) {
@@ -68,7 +70,7 @@ fs::path findRoot() {
         std::error_code ec;
         if (fs::exists(c / "data" / "mdyomu.pkb", ec)) return c;
     }
-    throw std::runtime_error("data/mdyomu.pkb not found (run from the repository root, or keep data/ next to the executable)");
+    throw std::runtime_error("data/mdyomu.pkb not found (keep data/ next to the executable)");
 }
 
 int run(int argc, char** argv) {
