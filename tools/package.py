@@ -140,6 +140,10 @@ def copy_licenses(cache, build, dest):
     share = os.path.join(build, "vcpkg_installed", triplet, "share")
     if os.path.isdir(share):
         for pkg in sorted(os.listdir(share)):
+            # vcpkg-cmake・vcpkg-tool-meson などはビルドの道具で配布物に入らない（macOS / Linux では
+            # ホストと対象の triplet が同じなので、対象のライブラリと同じ share/ に入る）
+            if pkg.startswith("vcpkg-"):
+                continue
             c = os.path.join(share, pkg, "copyright")
             if os.path.isfile(c):
                 put(pkg, c, "vcpkg")
