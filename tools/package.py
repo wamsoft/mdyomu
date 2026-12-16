@@ -256,6 +256,20 @@ def check_macos_minos(exe, plist):
              "（CMAKE_OSX_DEPLOYMENT_TARGET と vcpkg の triplet を見直す）")
 
 
+def check_linux_glibc(exe, control):
+    """実行ファイルが要る glibc が control の libc6 (>= X.Y) より新しければ警告する"""
+    m = re.search(r"libc6 \(>= ([0-9.]+)\)", control)
+    tool = shutil.which("objdump") or shutil.which("llvm-objdump")
+    if not m or not tool:
+        return
+    out = subprocess.run([tool, "-T", exe], capture_output=True, text=True).stdout
+    found = re.findall(r"GLIBC_([0-9]+(?:\.[0-9]+)+)", out)
+    ver = lambda v: tuple(int(x) for x in v.split("."))
+    if found and max(map(ver, found)) > ver(m.group(1)):
+        warn(f"mdyomu が要る glibc {max(found, key=ver)} が control の libc6 (>= {m.group(1)}) より新しい"
+             "（古いディストリビューションでビルドするか control を直す）")
+
+
 def stage_tree(cache, build, exe, stage, osname, version, kind):
     """配布物の中身を stage に組み立てる（macOS は stage/mdyomu.app）"""
     if os.path.exists(stage):
@@ -359,6 +373,7 @@ def installer_linux(cache, build, exe, out_dir, arch, version):
                   if not os.path.islink(os.path.join(d, n))) // 1024
     with open(os.path.join(ROOT, "packaging", "linux", "control"), encoding="utf-8") as f:
         control = f.read().replace("{version}", version).replace("{arch}", debarch).replace("{size}", str(size_kb))
+    check_linux_glibc(exe, control)
     with open(os.path.join(root, "DEBIAN", "control"), "w", encoding="utf-8", newline="\n") as f:
         f.write(control)
     out = root + ".deb"
