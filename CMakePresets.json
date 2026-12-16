@@ -74,6 +74,8 @@
             "inherits": "default",
             "cacheVariables": {
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/toolchains/osx.cmake",
+                "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "11.0",
                 "VCPKG_CRT_LINKAGE": "dynamic",
                 "VCPKG_LIBRARY_LINKAGE": "static"
             }
@@ -85,7 +87,8 @@
             "inherits": "osx",
             "cacheVariables": {
                 "VCPKG_TARGET_TRIPLET": "x64-osx",
-                "VCPKG_TARGET_ARCHITECTURE": "x64"
+                "VCPKG_TARGET_ARCHITECTURE": "x64",
+                "CMAKE_OSX_ARCHITECTURES": "x86_64"
             }
         },
         {
@@ -95,7 +98,8 @@
             "inherits": "osx",
             "cacheVariables": {
                 "VCPKG_TARGET_TRIPLET": "arm64-osx",
-                "VCPKG_TARGET_ARCHITECTURE": "arm64"
+                "VCPKG_TARGET_ARCHITECTURE": "arm64",
+                "CMAKE_OSX_ARCHITECTURES": "arm64"
             }
         }
     ],
