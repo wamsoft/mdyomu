@@ -462,6 +462,35 @@ function FindBox(props: { s: () => State; send: (c: Command) => void }) {
   );
 }
 
+/// 上の帯のボタン 1 つ（active は入っている切り替え）
+type BarEntry = { key: string; label: string; active?: boolean; onPress: () => void };
+
+const BAR_GAP = 8, TITLE_MIN = 80, MENU_W = 160, MENU_MARGIN = 8;
+
+/// ボタンの幅の見積もり（text-sm: 全角 14px・半角 7.5px と左右の余白 24px）。帯に入るかの判定だけに使う
+function buttonWidth(label: string): number {
+  let w = 0;
+  for (const ch of label) w += (ch.codePointAt(0) ?? 0) < 0x2000 ? 7.5 : 14;
+  return Math.ceil(w) + 24;
+}
+
+function BarItem(props: { it: BarEntry; wide?: boolean }) {
+  // クラスはリテラルで書く（UI のコンパイラは文字列リテラルからクラスを拾うので、つなげた文字列は効かない）
+  const cls = () =>
+    props.wide
+      ? props.it.active
+        ? "h-[28] px-3 rounded-md items-center justify-start bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
+        : "h-[28] px-3 rounded-md items-center justify-start bg-slate-700 focus:bg-slate-600 active:bg-sky-700"
+      : props.it.active
+        ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
+        : "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700";
+  return (
+    <View class={cls()} focusable onPress={props.it.onPress}>
+      <Text class="text-sm text-white">{props.it.label}</Text>
+    </View>
+  );
+}
+
 function App() {
   const [s, setS] = createSignal<State>(initial);
   const overlay = connectOverlay<State, Command>((v) => {
@@ -470,6 +499,40 @@ function App() {
     setS({ ...initial, ...v });
   });
   const send = (c: Command) => overlay.send(c);
+
+  // 上の帯の並べ方: 入るものから優先度の順に帯に置き、入らないものは「⋯」のメニューへ
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const bar = () => {
+    const v = s();
+    const all: (BarEntry & { side: "left" | "right"; prio: number })[] = [];
+    all.push({ side: "left", prio: 6, key: "reload", label: tr("読み直す", "Reload"), onPress: () => send({ type: "reload" }) });
+    if (v.canBack) all.push({ side: "left", prio: 1, key: "back", label: tr("← 戻る", "← Back"), onPress: () => send({ type: "back" }) });
+    if (v.canForward) all.push({ side: "left", prio: 2, key: "forward", label: tr("進む →", "Forward →"), onPress: () => send({ type: "forward" }) });
+    all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
+    if (v.paged) all.push({ side: "right", prio: 5, key: "spread", label: tr("見開き", "Spread"), active: v.spread, onPress: () => send({ type: "spread" }) });
+    else all.push({ side: "right", prio: 5, key: "reflow", label: tr("リフロー", "Reflow"), active: v.reflow, onPress: () => send({ type: "reflow" }) });
+    all.push({ side: "right", prio: 3, key: "find", label: tr("検索", "Find"), onPress: () => send({ type: "find", open: !v.find.open, clear: false }) });
+    all.push({ side: "right", prio: 7, key: "pdf", label: "PDF", onPress: () => send({ type: "exportPdf" }) });
+    all.push({ side: "right", prio: 0, key: "settings", label: tr("設定", "Settings"), onPress: () => send({ type: "settings" }) });
+    // 必ず置くもの（☰・開く・拡大の 3 つ）と題名の最小幅を除いた残りに、優先度の順で入れる
+    const fixed = 16 + buttonWidth("☰") + buttonWidth(tr("開く", "Open")) + buttonWidth("−") + 56 + buttonWidth("＋") + 5 * BAR_GAP + TITLE_MIN;
+    const more = buttonWidth("⋯") + BAR_GAP;
+    const order = [...all].sort((a, b) => a.prio - b.prio);
+    const total = order.reduce((w, it) => w + buttonWidth(it.label) + BAR_GAP, 0);
+    let room = v.width - fixed - (fixed + total > v.width ? more : 0);
+    const shown = new Set<string>();
+    for (const it of order) {
+      const w = buttonWidth(it.label) + BAR_GAP;
+      if (w > room) break;
+      room -= w;
+      shown.add(it.key);
+    }
+    return {
+      left: all.filter((it) => it.side === "left" && shown.has(it.key)),
+      right: all.filter((it) => it.side === "right" && shown.has(it.key)),
+      menu: all.filter((it) => !shown.has(it.key)),
+    };
+  };
 
   // マウスを動かしたら、その下のフォーカスできるもの（ボタン・目次の行）にフォーカスを移す（ホバー）
   let lastPx = NaN, lastPy = NaN;
@@ -483,17 +546,11 @@ function App() {
 
   return (
     <View class="absolute left-0 top-0 flex-col" style={{ width: s().width, height: s().height }}>
-      {/* 上の帯 */}
+      {/* 上の帯。幅が足りなければ優先度の低いボタンから「⋯」のメニューへ移す（右端が切れないように） */}
       <View class="flex-row items-center gap-2 px-2 bg-slate-800" style={{ height: s().top }}>
         <Button label="☰" onPress={() => send({ type: "sidebar" })} />
         <Button label={tr("開く", "Open")} onPress={() => send({ type: "open" })} />
-        <Button label={tr("読み直す", "Reload")} onPress={() => send({ type: "reload" })} />
-        <Show when={s().canBack}>
-          <Button label={tr("← 戻る", "← Back")} onPress={() => send({ type: "back" })} />
-        </Show>
-        <Show when={s().canForward}>
-          <Button label={tr("進む →", "Forward →")} onPress={() => send({ type: "forward" })} />
-        </Show>
+        <For each={bar().left}>{(it) => <BarItem it={it} />}</For>
         <View class="flex-1 min-w-0 items-center justify-center overflow-hidden">
           <Text class="text-base text-white font-bold">{s().title}</Text>
         </View>
@@ -504,32 +561,10 @@ function App() {
           <Text class="text-sm text-slate-200">{s().zoom}%</Text>
         </View>
         <Button label="＋" onPress={() => send({ type: "zoom", step: 1 })} />
-        <Button label={s().paged ? tr("連続", "Scroll") : tr("ページ", "Pages")} onPress={() => send({ type: "view" })} />
-        <Show when={s().paged}>
-          <View
-            class={s().spread
-              ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
-              : "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700"}
-            focusable
-            onPress={() => send({ type: "spread" })}
-          >
-            <Text class="text-sm text-white">{tr("見開き", "Spread")}</Text>
-          </View>
+        <For each={bar().right}>{(it) => <BarItem it={it} />}</For>
+        <Show when={bar().menu.length > 0}>
+          <BarItem it={{ key: "more", label: "⋯", active: menuOpen(), onPress: () => setMenuOpen(!menuOpen()) }} />
         </Show>
-        <Show when={!s().paged}>
-        <View
-          class={s().reflow
-            ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
-            : "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700"}
-          focusable
-          onPress={() => send({ type: "reflow" })}
-        >
-          <Text class="text-sm text-white">{tr("リフロー", "Reflow")}</Text>
-        </View>
-        </Show>
-        <Button label={tr("検索", "Find")} onPress={() => send({ type: "find", open: !s().find.open, clear: false })} />
-        <Button label="PDF" onPress={() => send({ type: "exportPdf" })} />
-        <Button label={tr("設定", "Settings")} onPress={() => send({ type: "settings" })} />
       </View>
       {/* 目次と本文（本文はアプリが描く。当たりを取らないように何も置かない） */}
       <View class="flex-1 flex-row overflow-hidden">
@@ -549,6 +584,14 @@ function App() {
         <View class="flex-1" />
         <Text class={s().theme === "dark" ? "text-xs text-slate-400" : "text-xs text-slate-600"}>{s().status}</Text>
       </View>
+      <Show when={menuOpen() && bar().menu.length > 0}>
+        <View class="absolute flex-col gap-1 p-2 rounded-lg bg-slate-700"
+              style={{ insetL: s().width - MENU_MARGIN - MENU_W, insetT: s().top + MENU_MARGIN, width: MENU_W }}>
+          <For each={bar().menu}>
+            {(it) => <BarItem it={{ ...it, onPress: () => { setMenuOpen(false); it.onPress(); } }} wide />}
+          </For>
+        </View>
+      </Show>
       <Show when={s().find.open}>
         <FindBox s={s} send={send} />
       </Show>
