@@ -39,6 +39,12 @@ FONTS = [
         "https://github.com/notofonts/noto-cjk/releases/download/Sans2.004/16_NotoSansJP.zip",
         "NotoSansJP-Bold.otf",
     ),
+    # UI の記号（☰ ▾ ▸ ▴ など。Noto Sans JP にも Noto Sans CJK にも無い）。ヒントなし版（約 650 KB）
+    (
+        "NotoSansSymbols2-Regular.ttf",
+        "https://github.com/notofonts/symbols/releases/download/NotoSansSymbols2-v2.008/NotoSansSymbols2-v2.008.zip",
+        "NotoSansSymbols2/unhinted/ttf/NotoSansSymbols2-Regular.ttf",
+    ),
     # カラー絵文字（COLR v1 のベクター版）
     (
         "Noto-COLRv1.ttf",
@@ -52,6 +58,7 @@ FONTS = [
 LICENSES = [
     ("NotoSansCJK-OFL.txt", "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/LICENSE"),
     ("NotoSerifCJK-OFL.txt", "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Serif/LICENSE"),
+    ("NotoSansSymbols2-OFL.txt", "https://raw.githubusercontent.com/notofonts/symbols/NotoSansSymbols2-v2.008/OFL.txt"),
     ("NotoEmoji-OFL.txt", "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2026-09-24-unicode18_0/LICENSE"),
 ]
 

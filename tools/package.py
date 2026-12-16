@@ -43,6 +43,7 @@ FONTS = [
     "NotoSerifJP-Bold.otf",
     "NotoSansJP-Regular.otf",
     "NotoSansJP-Bold.otf",
+    "NotoSansSymbols2-Regular.ttf",
     "Noto-COLRv1.ttf",
 ]
 LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENSE.TXT", "COPYING", "License.txt", "license.txt")

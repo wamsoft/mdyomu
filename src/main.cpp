@@ -159,15 +159,12 @@ int run(int argc, char** argv) {
             o.load.overrides.set("math", math);
         }
     }
-    for (const char* f : {"data/NotoSansJP-Regular.otf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc",
+    // ☰ ▾ ▸ ▴ などの記号は Noto Sans JP に無いので、同梱の Noto Sans Symbols 2 で補う（どの OS でも同じ字形にする）
+    for (const char* f : {"data/NotoSansJP-Regular.otf", "data/NotoSansSymbols2-Regular.ttf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc",
                           "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
                           "/System/Library/Fonts/Apple Symbols.ttf",   // ▾ ▸ など（Noto Sans JP にもヒラギノにも無い）
                           "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
                           "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-                          // ☰ ▾ ▸ ▴ など（Noto Sans JP にも Noto Sans CJK にも無い。Linux では Apple Symbols の代わり）
-                          "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
-                          "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
-                          "/usr/share/fonts/google-noto/NotoSansSymbols2-Regular.ttf",
                           "data/Noto-COLRv1.ttf"}) {
         o.uiFonts.push_back(f);
     }
