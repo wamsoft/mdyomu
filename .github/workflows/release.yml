@@ -2,6 +2,8 @@
 #   Windows: zip / setup.exe（Inno Setup）  macOS: .app の zip / .dmg（arm64・x64）  Linux: tar.gz / .deb
 #
 # - 手動（Actions の画面の "Run workflow"）: 3 OS でビルドして配布物を artifact に上げる
+# - Linux だけ別のジョブ（build-linux）で、古い glibc のコンテナの中で作る。理由は README の
+#   「Linux の配布物と glibc」。できた .deb は Debian 11 に実際に入れて確かめる
 # - タグ v* を push: 同じものを作り、GitHub の Release（下書き）に付ける。版はタグから取る（v0.1.0 → 0.1.0）
 #
 # 中身は tools/package.py（フォント・UI・MicroTeX の資源・使用許諾を data/ と licenses/ に入れる）。
@@ -31,9 +33,6 @@ jobs:
           - os: windows-latest
             preset: x64-windows
             rust_target: x86_64-pc-windows-msvc
-          - os: ubuntu-22.04          # glibc 2.35 以降で動く（新しいランナーで作ると古い配布で動かない）
-            preset: x64-linux
-            rust_target: x86_64-unknown-linux-gnu
           - os: macos-15
             preset: arm64-osx
             rust_target: aarch64-apple-darwin
@@ -56,14 +55,6 @@ jobs:
           script: |
             core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-
-      - name: Linux packages
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build autoconf automake libtool pkg-config \
-            libx11-dev libxft-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxinerama-dev \
-            libwayland-dev libxkbcommon-dev libegl1-mesa-dev libdecor-0-dev
 
       - name: macOS packages
         if: runner.os == 'macOS'
@@ -134,9 +125,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
-          # 配置版は OS で zip か tar.gz のどちらか（ls で無い方を挙げると pipefail で止まるので glob で選ぶ）
           shopt -s nullglob
-          archives=("$GITHUB_WORKSPACE"/dist/mdyomu-*.zip "$GITHUB_WORKSPACE"/dist/mdyomu-*.tar.gz)
+          archives=("$GITHUB_WORKSPACE"/dist/mdyomu-*.zip)
           f="${archives[0]:?no portable archive in dist/}"
           echo "archive: $f"
           # Windows のランナーの bash には unzip が無いので Python で（macOS は実行の権限を残すため unzip）
@@ -144,7 +134,7 @@ jobs:
             *.zip) if command -v unzip >/dev/null; then unzip -q "$f"; else python -m zipfile -e "$f" .; fi ;;
             *) tar xzf "$f" ;;
           esac
-          exe=$(find . -type f \( -name mdyomu.exe -o -path '*/MacOS/mdyomu' -o -name mdyomu \) | head -1)
+          exe=$(find . -type f \( -name mdyomu.exe -o -path '*/MacOS/mdyomu' \) | head -1)
           echo "exe: $exe"
           "$exe" --snapshot "$GITHUB_WORKSPACE/dist/smoke-${{ matrix.preset }}.png" --view 1000x700
 
@@ -153,16 +143,110 @@ jobs:
           name: mdyomu-${{ matrix.preset }}
           path: |
             dist/mdyomu-*.zip
-            dist/mdyomu-*.tar.gz
             dist/mdyomu-*-setup.exe
             dist/mdyomu-*.dmg
+            dist/smoke-*.png
+          if-no-files-found: error
+
+
+  # Linux は古い glibc 向けにコンテナの中で作る（README の「Linux の配布物と glibc」）。
+  # ランナーの OS で作ると、そのランナーの glibc 以降でしか動かないものができてしまう
+  # （ubuntu-22.04 に固定しても、そのランナーが退役すれば黙って下限が上がる）。
+  # ビルドは packaging/linux/Dockerfile のコンテナ、smoke test はランナーで走らせる
+  # （新しい glibc は古いバイナリを動かせるので、ここでは out of the box で動く）。
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fonts
+        run: python data/download_fonts.py
+
+      - name: Version
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="$(grep -oE 'project\(mdyomu VERSION [0-9.]+' CMakeLists.txt | awk '{print $3}')-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      # イメージは中身が変わらない限り GitHub Actions のキャッシュから戻す（vcpkg の clone と
+      # Rust / bun の導入が毎回走らないように）。load: true でランナーの docker に載せる
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: packaging/linux
+          tags: mdyomu-build:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
+
+      # vcpkg のバイナリキャッシュ（コンテナの中からはホストのこのフォルダを /cache で見る）
+      - name: vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-sniper-${{ hashFiles('vcpkg.json') }}-${{ github.sha }}
+          restore-keys: |
+            vcpkg-sniper-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-sniper-
+
+      - name: Build and package (container)
+        env:
+          MDYOMU_DEB_OUT: dist
+          MDYOMU_CACHE_DIR: ${{ runner.temp }}/vcpkg-cache
+          MDYOMU_BUILD_DIR: ${{ runner.temp }}/build-x64-linux
+        run: sh packaging/linux/build-in-container.sh --version ${{ steps.ver.outputs.version }}
+
+      # 宣言した下限が本当かを、その下限の環境で確かめる。
+      # Debian 11 は glibc 2.31。ここで apt が入れられないなら Depends が実態と合っていない
+      - name: Install test (Debian 11)
+        run: |
+          echo "Depends: $(dpkg-deb -f dist/mdyomu_*.deb Depends)"
+          docker run --rm -v "$PWD/dist:/pkg:ro" -v "$PWD/README.md:/doc/README.md:ro" debian:11 bash -euc '
+            sed -i "s#http://deb.debian.org/debian-security#http://archive.debian.org/debian-security#" /etc/apt/sources.list
+            apt-get update -qq
+            apt-get install -y -qq /pkg/mdyomu_*.deb
+            cd /                                  # リポジトリの外から data/ を見つけるか
+            mdyomu --version
+            mdyomu --snapshot /tmp/deb.png --view 900x600 /doc/README.md
+            test -s /tmp/deb.png
+            apt-get install -y -qq desktop-file-utils
+            desktop-file-validate /usr/share/applications/mdyomu.desktop
+            test -f /usr/share/icons/hicolor/256x256/apps/mdyomu.png
+            apt-get remove -y -qq mdyomu
+            test ! -e /opt/mdyomu                 # 消し残しが無いか
+            test ! -e /usr/bin/mdyomu
+            test ! -e /usr/share/applications/mdyomu.desktop
+            echo "install test: OK"
+          '
+
+      # SDL3 が dlopen する実行時のライブラリ（配布物の Recommends と同じもの）
+      - name: Smoke test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libx11-6 libxext6 libwayland-client0 libxkbcommon0 libegl1
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          tar xzf "$GITHUB_WORKSPACE"/dist/mdyomu-*-linux-x64.tar.gz
+          exe=$(find . -type f -name mdyomu | head -1)
+          "$exe" --snapshot "$GITHUB_WORKSPACE/dist/smoke-x64-linux.png" --view 1000x700
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mdyomu-x64-linux
+          path: |
+            dist/mdyomu-*.tar.gz
             dist/mdyomu_*.deb
             dist/smoke-*.png
           if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, build-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -12,3 +12,4 @@ ui/.pocket/
 data/licenses/
 dist/
 /dist-sniper/
+/dist-ci/
