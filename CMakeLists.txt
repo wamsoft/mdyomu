@@ -98,6 +98,7 @@ if(WIN32)
     target_sources(mdyomu PRIVATE src/mdyomu.rc)   # アイコン（packaging/icon。tools/make_icons.py）
 endif()
 target_include_directories(mdyomu PRIVATE src host/export)
+target_compile_definitions(mdyomu PRIVATE MDYOMU_VERSION="${PROJECT_VERSION}")
 target_link_libraries(mdyomu PRIVATE typeset_md kzpocket_glyphware SDL3::SDL3 nlohmann_json::nlohmann_json)
 if(MSVC)
     target_compile_options(mdyomu PRIVATE /W3 /permissive-)

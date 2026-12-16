@@ -34,9 +34,14 @@ namespace fs = std::filesystem;
 
 namespace {
 
+#ifndef MDYOMU_VERSION
+#define MDYOMU_VERSION "unknown"
+#endif
+
 const char* kUsage =
     "usage: mdyomu [options] [input.md | folder]\n"
     "\n"
+    "  -v, --version         版を表示して終わる\n"
     "  --set KEY=VALUE       設定を 1 つ上書きする（front matter と同じキー。複数可）\n"
     "  --zoom Z              拡大率（1 = 96dpi 相当）\n"
     "  --fixed               窓の幅で組み直さない（設定の幅で組んで画として拡大する）\n"
@@ -86,6 +91,9 @@ int run(int argc, char** argv) {
         };
         if (a == "-h" || a == "--help") {
             std::fputs(kUsage, stdout);
+            return 0;
+        } else if (a == "-v" || a == "--version") {
+            std::printf("mdyomu %s\n", MDYOMU_VERSION);
             return 0;
         } else if (a == "--zoom") {
             o.zoom = static_cast<float>(std::atof(need("--zoom").c_str()));
