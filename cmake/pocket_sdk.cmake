@@ -4,7 +4,7 @@
 #   1. MDYOMU_POCKET_SDK_DIR が指す作成済みの SDK
 #   2. ビルドフォルダに前回作った SDK (${CMAKE_BINARY_DIR}/pocket-sdk)
 #   3. PocketJS のソース (POCKETJS_DIR、 既定 ../pocketjs。 無ければ GitHub の wamsoft/pocketjs の
-#      MDYOMU_POCKETJS_TAG を取る) から `bun tools/pocket.ts sdk build` で作る。 bun と cargo (Rust) が要る
+#      MDYOMU_POCKETJS_REV を取る) から `bun tools/pocket.ts sdk build` で作る。 bun と cargo (Rust) が要る
 # どれも駄目ならエラーにする (mdyomu は PocketJS の UI 無しでは作らない)。
 #
 # 結果: MDYOMU_POCKET_SDK_RESOLVED に SDK のフォルダ (見つからなければ空)
@@ -75,11 +75,12 @@ if(NOT MDYOMU_POCKET_SDK_RESOLVED)
 		if(EXISTS "${POCKETJS_DIR}/tools/pocket.ts")
 			set(_pocket_src "${POCKETJS_DIR}")
 		else()
-			message(STATUS "PocketJS: ${POCKETJS_DIR} not found, fetching wamsoft/pocketjs@${MDYOMU_POCKETJS_TAG}")
+			message(STATUS "PocketJS: ${POCKETJS_DIR} not found, fetching wamsoft/pocketjs@${MDYOMU_POCKETJS_REV}")
+			mdyomu_shallow("${MDYOMU_POCKETJS_REV}" _pocket_shallow)
 			FetchContent_Declare(pocketjs
 				GIT_REPOSITORY https://github.com/wamsoft/pocketjs.git
-				GIT_TAG ${MDYOMU_POCKETJS_TAG}
-				GIT_SHALLOW TRUE
+				GIT_TAG ${MDYOMU_POCKETJS_REV}
+				GIT_SHALLOW ${_pocket_shallow}
 				SOURCE_SUBDIR _no_cmake_)   # 取るだけ (add_subdirectory しない)
 			FetchContent_MakeAvailable(pocketjs)
 			set(_pocket_src "${pocketjs_SOURCE_DIR}")

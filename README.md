@@ -138,10 +138,10 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 
 | ライブラリ | 版 | 用途 | ライセンス |
 |---|---|---|---|
-| [jtypeset](https://github.com/wamsoft/jtypeset) | 7ef6a96（コミットに固定） | 組版（Markdown の変換・行分割・ページ組版・PDF） | MIT |
-| [glyphware](https://github.com/wamsoft/glyphware) | master | フォント層（FreeType + HarfBuzz の包み、SheenBidi） | MIT |
-| [kzpocket](https://github.com/wamsoft/kzpocket) | main | UI の実行環境（PocketJS の .pkb を動かす） | MIT |
-| [PocketJS](https://github.com/wamsoft/pocketjs)（fork、`krkrz-text-provider`） | — | UI の記述（Solid + Tailwind 風のクラス）とコンパイラ | MIT |
+| [jtypeset](https://github.com/wamsoft/jtypeset) | 7ef6a96 | 組版（Markdown の変換・行分割・ページ組版・PDF） | MIT |
+| [glyphware](https://github.com/wamsoft/glyphware) | 21dc2af | フォント層（FreeType + HarfBuzz の包み、SheenBidi） | MIT |
+| [kzpocket](https://github.com/wamsoft/kzpocket) | 1cc4f97 | UI の実行環境（PocketJS の .pkb を動かす） | MIT |
+| [PocketJS](https://github.com/wamsoft/pocketjs)（fork、`krkrz-text-provider`） | 2b0c29d | UI の記述（Solid + Tailwind 風のクラス）とコンパイラ | MIT |
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | kzpocket に同梱 | UI の JavaScript エンジン | MIT |
 | [SDL3](https://libsdl.org/) | 3.4.8 | 窓・入力・描画（SDL_Renderer） | zlib |
 | [FreeType](https://freetype.org/) | 2.14.3 | フォントの読み込み・ラスタ化 | FTL |
@@ -157,7 +157,7 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | アプリと UI のやりとり・設定 | MIT |
 | [Noto Sans / Serif JP](https://fonts.google.com/noto)、Noto Sans Symbols 2、Noto Color Emoji | — | 同梱のフォント | SIL OFL 1.1 |
 
-版は 2026-12 の時点のものです（vcpkg の baseline と、各リポジトリの取り込み元のコミット・ブランチ）。配布物には各ライブラリとフォントの
+版は 2026-12 の時点のものです（vcpkg の baseline と、`cmake/pins.cmake` で固定したコミット）。配布物には各ライブラリとフォントの
 使用許諾を `licenses/` に同梱しています（一覧は `licenses/THIRD-PARTY.txt`）。
 
 ---
@@ -169,9 +169,13 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 `VCPKG_ROOT` を設定しておきます。依存（jtypeset・glyphware・kzpocket・PocketJS）は、隣（`../typeset` など）か
 `local.mk` で指定した checkout があればそれを、無ければ GitHub から取ります。PocketJS の C SDK を作るのに bun と Rust（cargo）が要ります。
 
-GitHub から取るときの jtypeset は、コミットに固定しています（`CMakeLists.txt` の `MDYOMU_TYPESET_TAG`）。リリースを作り直しても
-同じものができるようにするためで、タグで作るリリースは固定されていないと止まります（`release` の `pins`）。
-上げるときは `make pin-typeset`（jtypeset の main の今のコミットに。`REV=<40 桁の hash>` で任意のコミット）で書き換えてコミットします。
+GitHub から取るときの依存（jtypeset・glyphware・kzpocket・PocketJS）の版は、コミットに固定しています（`cmake/pins.cmake`）。
+リリースを作り直しても同じものができるようにするためで、タグで作るリリースは固定されていないと止まります（`release` の `pins`）。
+
+**依存を進めたら固定も上げます。** 隣の checkout を進めて mdyomu で確かめたら、その checkout を push してから `make pin` を実行し、
+書き換わった `cmake/pins.cmake` をコミットします（checkout があればその HEAD、無ければ GitHub の枝の先。`DEPS="typeset kzpocket"`
+で一部だけ、`DEPS="typeset=<40 桁の hash>"` で任意のコミット）。上げ忘れると、リリースは古い版の依存で作られます。
+見張りとして、checkout の HEAD が固定の版と違うと configure（`make prebuild`）が警告を出します。
 
 ```bash
 make fontdata      # Noto フォント → data/

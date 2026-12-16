@@ -25,18 +25,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # タグで作るリリースは、jtypeset をコミットに固定していること（CMakeLists.txt の MDYOMU_TYPESET_TAG）。
-  # 枝の名前のままだと、作った日の main を拾い、作り直すと別のものになる
+  # タグで作るリリースは、依存（jtypeset・glyphware・kzpocket・PocketJS）をコミットに固定していること（cmake/pins.cmake）。
+  # 枝の名前のままだと、作った日の枝の先を拾い、作り直すと別のものになる
   pins:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: jtypeset is pinned to a commit
+      - name: dependencies are pinned to commits
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          tag=$(grep -oE 'set\(MDYOMU_TYPESET_TAG "[^"]*"' CMakeLists.txt | cut -d'"' -f2)
-          echo "MDYOMU_TYPESET_TAG=$tag"
-          echo "$tag" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::jtypeset がコミットに固定されていない（make pin-typeset）"; exit 1; }
+          ok=1
+          for v in TYPESET GLYPHWARE KZPOCKET POCKETJS; do
+            tag=$(grep -oE "set\(MDYOMU_PIN_$v +\"[^\"]*\"" cmake/pins.cmake | cut -d'"' -f2)
+            echo "MDYOMU_PIN_$v=$tag"
+            echo "$tag" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::MDYOMU_PIN_$v がコミットに固定されていない（make pin）"; ok=0; }
+          done
+          # 試しの -D MDYOMU_*_REV=... がリリースに紛れていないか
+          if grep -nE 'MDYOMU_(TYPESET|GLYPHWARE|KZPOCKET|POCKETJS)_(TAG|REV)' .github/workflows/release.yml CMakePresets.json packaging/linux/*.sh; then
+            echo "::error::リリースのビルドで依存の版を上書きしている"; ok=0
+          fi
+          [ $ok = 1 ]
 
   build:
     needs: pins
