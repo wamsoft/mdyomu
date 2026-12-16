@@ -94,6 +94,9 @@ add_executable(mdyomu
     src/marks.cpp
     src/sdl_mesh2d.cpp
     src/ui_layer.cpp)
+if(WIN32)
+    target_sources(mdyomu PRIVATE src/mdyomu.rc)   # アイコン（packaging/icon。tools/make_icons.py）
+endif()
 target_include_directories(mdyomu PRIVATE src host/export)
 target_link_libraries(mdyomu PRIVATE typeset_md kzpocket_glyphware SDL3::SDL3 nlohmann_json::nlohmann_json)
 if(MSVC)
