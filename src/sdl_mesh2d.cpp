@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -68,7 +69,7 @@ int updateTexture(void* texture, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     g.packed.resize(static_cast<size_t>(w) * h * 4);
     const uint8_t* src = static_cast<const uint8_t*>(pixels);
     for (uint32_t row = 0; row < h; ++row) {
-        const uint8_t* s = src + static_cast<ptrdiff_t>(row) * pitch;
+        const uint8_t* s = src + static_cast<std::ptrdiff_t>(row) * pitch;
         uint8_t* d = &g.packed[static_cast<size_t>(row) * w * 4];
         for (uint32_t i = 0; i < w; ++i) {
             d[i * 4 + 0] = s[i * 4 + 2];
