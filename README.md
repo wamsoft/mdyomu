@@ -82,27 +82,27 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 
 **組版**（jtypeset）
 
-- 約物の詰め・禁則・追い込み／追い出し・ぶら下げ・両端揃え。欧文は front matter でハイフネーションのパターンを指定できる
+- 約物の詰め・禁則・追い込み／追い出し・ぶら下げ・両端揃え。欧文は front matter でハイフネーションのパターンを指定できます
 - 見出しの自動採番、目次、図表番号と相互参照、脚注（文末注・節末注）
 - 表（列幅の自動配分・colspan / rowspan）、コードブロックの色付け、画像（PNG / JPEG / BMP）
 - LaTeX 数式（MicroTeX。数式フォントで組む）、mermaid の図（flowchart / sequence / pie / state / class / er / gantt）
 - ルビ・縦中横・圏点などの記法（[jtypeset の Markdown の手引き](https://wamsoft.github.io/jtypeset/markdown/) と同じ）。
-  front matter で判型・書字方向・段数・書体などを文書ごとに決められる
+  front matter で判型・書字方向・段数・書体などを文書ごとに決められます
 
 **表示**
 
-- 連続表示: ページに分けずに、窓の幅で組み直して流す（リフロー）。決まった幅で組んで画として拡大することもできる
-- ページ表示: 判型のページを縦に並べる。縦書き・段組の文書もこのまま読める。縦置きの判型なら見開き
-  （縦書きは右から左。1 ページ目を単独にするか、1 ページ目から組にするかを選べる）
+- 連続表示: ページに分けずに、窓の幅で組み直して流します（リフロー）。決まった幅で組んで画として拡大することもできます
+- ページ表示: 判型のページを縦に並べます。縦書き・段組の文書もこのまま読めます。縦置きの判型なら見開きにできます
+  （縦書きは右から左。1 ページ目を単独にするか、1 ページ目から組にするかを選べます）
 - 拡大縮小、配色（明るい・セピア・暗い）、文字の大きさ・行の高さ・本文の書体の設定。UI は日本語と英語
 
 **読む**
 
 - 左の欄に目次（今いる見出しを強調）と、フォルダの中の Markdown の木（フォルダが無ければ最近使ったもの）
-- 文書内リンクで飛ぶ・戻る・進む。相対パスの Markdown へのリンクはアプリの中で開く
+- 文書内リンクで飛び、戻る・進むもできます。相対パスの Markdown へのリンクはアプリの中で開きます
 - ドラッグで選択して写す（表はタブ区切りで写る）、全選択
 - 検索（日本語は IME で入力。大文字小文字の区別、当たりの一覧）
-- ファイルが書き換わったら自動で読み直す。PDF に書き出す
+- ファイルが書き換わったら自動で読み直します。PDF にも書き出せます
 
 ## 操作
 
@@ -194,35 +194,35 @@ macOS は .dmg、Linux は .deb）。
 
 ### Linux の配布物と glibc
 
-Linux のバイナリは、ビルドに使った glibc より古い環境では動かない。新しいディストリビューションでそのまま作ると、
-算術関数（`acosf`・`sqrtf` など）や `__isoc23_strtol` が新しい symbol version になるためで、コード側では避けられない。
-たとえば Ubuntu 26.04（glibc 2.43）で作ったものは Ubuntu 24.04 でも起動しない。
+Linux のバイナリは、ビルドに使った glibc より古い環境では動きません。新しいディストリビューションでそのまま作ると、
+算術関数（`acosf`・`sqrtf` など）や `__isoc23_strtol` が新しい symbol version になるためで、コード側では避けられません。
+たとえば Ubuntu 26.04（glibc 2.43）で作ったものは Ubuntu 24.04 でも起動しません。
 
-そこで Linux の配布物は **Debian 11 / glibc 2.31 のコンテナ**で作る（`packaging/linux/Dockerfile`）。土台は
+そこで Linux の配布物は **Debian 11 / glibc 2.31 のコンテナ**で作ります（`packaging/linux/Dockerfile`）。土台は
 Valve の Steam Linux Runtime 3.0 "sniper" SDK で、SDL3 が要る X11 / Wayland の開発パッケージが最初から入って
-いる。そこに cmake・vcpkg と、PocketJS の C SDK 用の bun・Rust を足す。krkrz_linux が使う steamdev の
-`deckbuild-sniper` と同じ土台だが、こちらは公開イメージから一枚で組み立てるので steamdev の checkout は要らない。
+います。そこに cmake・vcpkg と、PocketJS の C SDK 用の bun・Rust を足します。krkrz_linux が使う steamdev の
+`deckbuild-sniper` と同じ土台ですが、こちらは公開イメージから一枚で組み立てるので steamdev の checkout は要りません。
 
 ```bash
 make deb-image          # mdyomu-build を作る（初回のみ。10 分ほど）
 make deb                # コンテナでビルドして dist-sniper/ に配置版と .deb
 ```
 
-`deckbuild-sniper` が手元にあるなら、それを土台にすると cmake と vcpkg を入れ直さずに済む:
+`deckbuild-sniper` が手元にあるなら、それを土台にすると cmake と vcpkg を入れ直さずに済みます。
 
 ```bash
 docker build -t mdyomu-build --build-arg BASE_IMAGE=deckbuild-sniper:latest packaging/linux
 ```
 
-できたものは glibc 2.29 以降・libstdc++6 9 以降で動く（Debian 10 / Ubuntu 20.04 以降）。
+できたものは glibc 2.29 以降・libstdc++6 9 以降で動きます（Debian 10 / Ubuntu 20.04 以降）。
 `.deb` の `Depends` は `tools/package.py` が**実行ファイルの記号の版から実測して書く**ので、手元で作ったものも
-CI で作ったものも、常にその成果物の実際の下限が入る（下限を手書きすると、ビルド環境と食い違ったまま配ってしまう）。
+CI で作ったものも、常にその成果物の実際の下限が入ります（下限を手書きすると、ビルド環境と食い違ったまま配ってしまうため）。
 
-CI の `release` も同じコンテナで作る（`build-linux` ジョブ）。ランナーの OS でビルドすると、そのランナーの glibc
-以降でしか動かないものになり、ランナーが退役するたびに下限が黙って上がってしまうため。できた `.deb` は Debian 11
-に実際に `apt install` して、実行・組版・`apt remove` まで確かめる。
+CI の `release` も同じコンテナで作ります（`build-linux` ジョブ）。ランナーの OS でビルドすると、そのランナーの glibc
+以降でしか動かないものになり、ランナーが退役するたびに下限が黙って上がってしまうからです。できた `.deb` は Debian 11
+に実際に `apt install` して、実行・組版・`apt remove` まで確かめます。
 
-手元のツールチェインで作った `dist/` のもの（`make package`）は動作確認用。配るものは `make deb` で作る。
+手元のツールチェインで作った `dist/` のもの（`make package`）は動作確認用です。配るものは `make deb` で作ります。
 
 ## 構造
 
