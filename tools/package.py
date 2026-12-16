@@ -355,6 +355,35 @@ def installer_windows(cache, build, exe, out_dir, arch, version):
     return os.path.join(out_dir, f"mdyomu-{version}-windows-{arch}-setup.exe")
 
 
+def is_program(path):
+    """実行の属を立ててよいもの（ELF か #! で始まる台本）かどうか"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4)
+    except OSError:
+        return False
+    return head.startswith(b"\x7fELF") or head.startswith(b"#!")
+
+
+def normalize_modes(root):
+    """.deb に入れるものの許可属性を揃える（フォルダ 0755・プログラム 0755・ほかは 0644）。
+
+    ビルドのツリーや取ってきた資源は umask 次第で group 書き込み可だったり、ただのテキストに
+    実行の属を持っていたりする（例: licenses/sheenbidi.txt）。そのまま包むと dpkg の決まり
+    （lintian の non-standard-file-perm / executable-not-elf-or-script）に反するので、
+    包む直前に揃える。
+    """
+    os.chmod(root, 0o755)
+    for d, dirs, files in os.walk(root):
+        for n in dirs:
+            os.chmod(os.path.join(d, n), 0o755)
+        for n in files:
+            f = os.path.join(d, n)
+            if os.path.islink(f):
+                continue
+            os.chmod(f, 0o755 if is_program(f) else 0o644)
+
+
 def installer_linux(cache, build, exe, out_dir, arch, version):
     if not shutil.which("dpkg-deb"):
         warn("dpkg-deb が無いので .deb を作らない")
@@ -384,6 +413,7 @@ def installer_linux(cache, build, exe, out_dir, arch, version):
     with open(os.path.join(root, "DEBIAN", "control"), "w", encoding="utf-8", newline="\n") as f:
         f.write(control)
     out = root + ".deb"
+    normalize_modes(root)
     subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", root, out], check=True)
     return out
 
