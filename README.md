@@ -3,7 +3,7 @@
 jtypeset（縦書き・横書きの日本語組版）で Markdown を組んで読む、デスクトップ用のビューワー（Windows / macOS / Linux）。
 本文は jtypeset、まわりの UI（メニュー・フォルダの一覧・目次）は PocketJS（kzpocket）で作る。
 
-状態: K5（検索欄）まで。設計・段階・進捗は [検討.md](検討.md)。
+状態: K6（配布）まで。設計・段階・進捗は [検討.md](検討.md)。
 
 ## ビルド
 
@@ -16,7 +16,17 @@ make prebuild      # cmake --preset（local.mk の GLYPHWARE_DIR / KZPOCKET_DIR 
 make build
 make run ARGS=path/to/file.md
 make ui            # ui/ を直したら data/mdyomu.pkb を作り直す
+make package       # 配布物を dist/ に（Windows: zip、macOS: mdyomu.app の zip、Linux: tar.gz）
 ```
+
+## 配布
+
+配布物は exe（macOS は mdyomu.app）の隣の `data/`（UI・ようこそ・Noto フォント・MicroTeX の数式フォント）と
+`licenses/`（フォントの OFL と組み込んだライブラリの使用許諾）でできている。どのフォルダに置いても、どこから起動してもよい
+（data/ は実行ファイルの場所から探す）。
+
+リリースは GitHub Actions の `release`（手動で走らせると artifact、タグ `v*` を push すると Release の下書きに付く）。
+macOS 版は ad-hoc 署名だけで公証していない（初回は右クリック →「開く」）。
 
 ## 操作
 

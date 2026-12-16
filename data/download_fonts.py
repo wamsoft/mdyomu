@@ -48,6 +48,13 @@ FONTS = [
 ]
 
 
+# フォントの使用許諾（配布物に同梱する。data/licenses/ に置く）
+LICENSES = [
+    ("NotoSansCJK-OFL.txt", "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/LICENSE"),
+    ("NotoSerifCJK-OFL.txt", "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Serif/LICENSE"),
+    ("NotoEmoji-OFL.txt", "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2026-09-24-unicode18_0/LICENSE"),
+]
+
 _DOWNLOAD_CACHE: dict = {}
 
 
@@ -109,6 +116,23 @@ def main():
                 f.write(font_data)
             size_mb = len(font_data) / (1024 * 1024)
             print(f"  -> Saved {out_name} ({size_mb:.1f} MB)")
+            success += 1
+        except Exception as e:
+            print(f"  ERROR: {e}", file=sys.stderr)
+            failed += 1
+
+    lic_dir = os.path.join(DATA_DIR, "licenses")
+    os.makedirs(lic_dir, exist_ok=True)
+    for out_name, url in LICENSES:
+        out_file = os.path.join(lic_dir, out_name)
+        if os.path.exists(out_file):
+            print(f"[SKIP] licenses/{out_name}")
+            success += 1
+            continue
+        print(f"[GET]  licenses/{out_name}")
+        try:
+            with open(out_file, "wb") as f:
+                f.write(download_url(url))
             success += 1
         except Exception as e:
             print(f"  ERROR: {e}", file=sys.stderr)
