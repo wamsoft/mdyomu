@@ -87,6 +87,8 @@ int run(int argc, char** argv) {
             return 0;
         } else if (a == "--zoom") {
             o.zoom = static_cast<float>(std::atof(need("--zoom").c_str()));
+        } else if (a == "--find-list") {
+            o.findList = true;
         } else if (a == "--page") {
             o.page = true;
         } else if (a == "--spread" || a == "--spread-pair") {

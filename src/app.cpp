@@ -116,6 +116,10 @@ private:
     void runSearch(bool keepCurrent);
     void stepSearch(bool back);
     void copySelection();
+    void openFind();                               // 検索欄を出して文字を受ける
+    void closeFind(bool clear);
+    SDL_FRect findRect() const;                    // 検索欄（と一覧）の矩形（UI の論理 px）
+    json findState() const;
     void savePdf(std::string path);
     void fitPageWidth();                           // ページ表示でページが窓より広ければ幅に収まるまで縮める                // ページに組んで PDF に書き出す
     void applySettings(bool relayoutDoc);          // 設定（文字の大きさ・書体・配色・言語）を組版と表示に移す
@@ -188,7 +192,10 @@ private:
     Clock::time_point lastReflow_ = Clock::now();
     std::string hoverHref_;
     std::vector<double> history_;     // 戻る
-    bool searching_ = false;
+    bool searching_ = false;           // 検索欄を出している（文字は SDL のテキスト入力で受ける。IME の変換中は preedit_）
+    std::u16string preedit_;           // IME の変換中の文字（確定すると SDL_EVENT_TEXT_INPUT で届く）
+    bool findList_ = false;            // 検索結果の一覧を出す
+    bool ignoreCase_ = true;           // 英字の大文字・小文字を区別しない
     bool dragging_ = false;            // 本文で選択している
     bool uiPress_ = false;             // UI の上でボタンを押している
     float mouseX_ = -1.0f, mouseY_ = -1.0f;   // UI の論理 px
@@ -209,6 +216,8 @@ void App::init(bool hidden) {
         ui_ = std::make_unique<UiLayer>(ren_, opt_.uiPackage, opt_.uiFonts);
         return;
     }
+    // IME: 変換中の文字は検索欄の中に自分で出す（候補の窓は OS のまま）
+    SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
     g_openEvent = SDL_RegisterEvents(1);
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -461,7 +470,7 @@ void App::runSearch(bool keepCurrent) {
     const view::TextPos from = keepCurrent && !marks_.hits.empty()
                                    ? marks_.hits[marks_.current].start
                                    : view::TextPos{view::blockAt(doc_.view->doc, v_.scrollY), 0, 0};
-    marks_.hits = view::findText(doc_.view->doc, marks_.query);
+    marks_.hits = view::findText(doc_.view->doc, marks_.query, ignoreCase_);
     marks_.current = 0;
     for (size_t i = 0; i < marks_.hits.size(); ++i) {
         if (!(marks_.hits[i].start < from)) {
@@ -479,6 +488,82 @@ void App::stepSearch(bool back) {
     marks_.current = back ? (marks_.current + n - 1) % n : (marks_.current + 1) % n;
     revealHit(v_, doc_, marks_);
     docDirty_ = true;
+}
+
+// 検索欄の大きさ（ui/main.tsx の FIND_* と同じ）
+constexpr float kFindW = 400.0f, kFindH = 40.0f, kFindRowH = 44.0f, kFindMargin = 8.0f;
+constexpr int kFindRows = 7, kFindListMax = 300;
+
+SDL_FRect App::findRect() const {
+    const size_t n = std::min<size_t>(marks_.hits.size(), kFindListMax);
+    const float list = findList_ && n > 0 ? std::min<float>(static_cast<float>(n), kFindRows) * kFindRowH + 8.0f : 0.0f;
+    const float w = std::min(kFindW, static_cast<float>(winW_) - 2.0f * kFindMargin);
+    return SDL_FRect{static_cast<float>(winW_) - kFindMargin - w, kTopBar + kFindMargin, w, kFindH + list};
+}
+
+void App::openFind() {
+    searching_ = true;
+    if (win_) {
+        // IME の候補窓を検索欄の下に出す（窓の座標 = UI の論理 px × 表示の倍率 / 画素密度）
+        const SDL_FRect f = findRect();
+        const float k = v_.density / pixelDensity_;
+        const SDL_Rect area{static_cast<int>(f.x * k), static_cast<int>(f.y * k), static_cast<int>((f.w - 150.0f) * k),
+                            static_cast<int>(kFindH * k)};
+        SDL_SetTextInputArea(win_, &area, 0);
+        SDL_StartTextInput(win_);
+    }
+    touch();
+}
+
+void App::closeFind(bool clear) {
+    searching_ = false;
+    preedit_.clear();
+    if (win_) SDL_StopTextInput(win_);
+    if (clear) {
+        marks_.query.clear();
+        marks_.hits.clear();
+    }
+    docDirty_ = true;
+    touch();
+}
+
+json App::findState() const {
+    json list = json::array();
+    if (findList_ && doc_.view) {
+        // 当たりの前後を少しずつ見せる（同じ段落の中だけ）
+        const auto& blocks = doc_.view->doc.blocks;
+        for (size_t i = 0; i < marks_.hits.size() && i < static_cast<size_t>(kFindListMax); ++i) {
+            const view::TextRange& h = marks_.hits[i];
+            std::u16string pre, hit, post;
+            if (h.start.block < blocks.size() && h.start.para < blocks[h.start.block].paragraphs.size()) {
+                const auto& frag = blocks[h.start.block].paragraphs[h.start.para].frag;
+                if (frag.text) {
+                    const std::u16string& t = *frag.text;
+                    const size_t a = std::min(h.start.ch, t.size());
+                    const size_t b = h.end.block == h.start.block && h.end.para == h.start.para ? std::min(h.end.ch, t.size())
+                                                                                              : t.size();
+                    const size_t p0 = a > 14 ? a - 14 : 0;
+                    pre = (p0 > 0 ? u"…" : u"") + t.substr(p0, a - p0);
+                    hit = t.substr(a, b - a);
+                    post = t.substr(b, std::min<size_t>(30, t.size() - b));
+                    for (std::u16string* x : {&pre, &hit, &post}) {
+                        for (char16_t& c : *x) {
+                            if (c == u'\n' || c == u'\t') c = u' ';
+                        }
+                    }
+                }
+            }
+            list.push_back(json{{"pre", text::utf16ToUtf8(pre)}, {"hit", text::utf16ToUtf8(hit)}, {"post", text::utf16ToUtf8(post)}});
+        }
+    }
+    return json{{"open", searching_},
+                {"query", text::utf16ToUtf8(marks_.query)},
+                {"preedit", text::utf16ToUtf8(preedit_)},
+                {"count", marks_.hits.size()},
+                {"current", marks_.hits.empty() ? -1 : static_cast<int>(marks_.current)},
+                {"list", findList_},
+                {"items", list},
+                {"ignoreCase", ignoreCase_}};
 }
 
 void App::copySelection() {
@@ -549,6 +634,10 @@ Point App::toDoc(float px, float py) const {
 
 bool App::inDocArea(float x, float y) const {
     if (settingsOpen_) return false;
+    if (searching_) {
+        const SDL_FRect f = findRect();
+        if (x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h) return false;
+    }
     return y >= kTopBar && y < winH_ - kBottomBar && x >= (sidebar_ ? kSidebar : 0.0f);
 }
 
@@ -568,7 +657,7 @@ json App::uiState() const {
     std::string status;
     if (!notice_.empty() && Clock::now() < noticeUntil_) {
         status = notice_;
-    } else if (searching_ || !marks_.query.empty()) {
+    } else if (!searching_ && !marks_.query.empty()) {
         status = T("検索: ", "Find: ") + text::utf16ToUtf8(marks_.query) + (searching_ ? "▏" : "") + " — " +
                  (marks_.hits.empty() ? std::string(T("当たり無し", "No matches"))
                                       : std::to_string(marks_.current + 1) + " / " + std::to_string(marks_.hits.size()));
@@ -614,6 +703,7 @@ json App::uiState() const {
                 {"lang", lang_},
                 {"theme", lib_.settings.theme},
                 {"settingsOpen", settingsOpen_},
+                {"find", findState()},
                 {"paged", doc_.paged},
                 {"page", pageNo},
                 {"pageLast", pageLast},
@@ -689,6 +779,23 @@ void App::handleCommand(const json& c) {
             def.replace_extension(".pdf");
             SDL_ShowSaveFileDialog(&onSaveDialog, nullptr, win_, pdf, 1, pathString(def).c_str());
         }
+    } else if (type == "find") {
+        if (c.value("open", true)) openFind();
+        else closeFind(c.value("clear", true));
+    } else if (type == "findStep") {
+        stepSearch(c.value("back", false));
+    } else if (type == "findHit") {
+        const int i = c.value("index", -1);
+        if (i >= 0 && i < static_cast<int>(marks_.hits.size())) {
+            marks_.current = static_cast<size_t>(i);
+            revealHit(v_, doc_, marks_);
+            docDirty_ = true;
+        }
+    } else if (type == "findList") {
+        findList_ = !findList_;
+    } else if (type == "findCase") {
+        ignoreCase_ = !ignoreCase_;
+        if (!marks_.query.empty()) runSearch(true);
     } else if (type == "settings") {
         settingsOpen_ = c.contains("open") ? c.value("open", false) : !settingsOpen_;
         hoverHref_.clear();
@@ -875,8 +982,15 @@ void App::handleEvent(const SDL_Event& e) {
     }
     case SDL_EVENT_TEXT_INPUT:
         if (!searching_) break;
+        preedit_.clear();
         marks_.query += text::utf8ToUtf16(e.text.text);
         runSearch(false);
+        touch();
+        break;
+    case SDL_EVENT_TEXT_EDITING:
+        // IME の変換中の文字（検索欄の中に出す。確定は TEXT_INPUT で届く）
+        if (!searching_) break;
+        preedit_ = text::utf8ToUtf16(e.edit.text ? e.edit.text : "");
         touch();
         break;
     case SDL_EVENT_KEY_DOWN: {
@@ -894,13 +1008,20 @@ void App::handleEvent(const SDL_Event& e) {
             settingsOpen_ = true;
             break;
         }
+        if (searching_ && !preedit_.empty()) break;   // 変換中のキーは IME のもの
         if (searching_) {
             if (k == SDLK_ESCAPE) {
-                searching_ = false;
-                SDL_StopTextInput(win_);
-                marks_.query.clear();
-                marks_.hits.clear();
-                docDirty_ = true;
+                closeFind(true);
+                break;
+            }
+            if (ctrl && k == SDLK_V) {   // 貼り付け（1 行目だけ）
+                if (char* clip = SDL_GetClipboardText()) {
+                    std::string t = clip;
+                    SDL_free(clip);
+                    t = t.substr(0, t.find_first_of("\r\n"));
+                    marks_.query += text::utf8ToUtf16(t);
+                    runSearch(false);
+                }
                 break;
             }
             if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { stepSearch(shift); break; }
@@ -916,8 +1037,7 @@ void App::handleEvent(const SDL_Event& e) {
             }
         }
         if (ctrl && k == SDLK_F) {
-            searching_ = true;
-            SDL_StartTextInput(win_);
+            openFind();
         } else if (ctrl && k == SDLK_O) {
             handleCommand(json{{"type", shift ? "openFolder" : "open"}});
         } else if (k == SDLK_F3) {
@@ -1089,6 +1209,8 @@ int App::run() {
     refreshFiles();
     if (!opt_.find.empty()) {
         marks_.query = text::utf8ToUtf16(opt_.find);
+        findList_ = opt_.findList;
+        openFind();
         runSearch(false);
     }
 
