@@ -18,6 +18,7 @@
 #include "typeset/backend/raster.hpp"
 #include "typeset/image/image.hpp"
 #include "typeset/text/utf.hpp"
+#include "md_convert.hpp"
 #include "ui_layer.hpp"
 
 namespace mdyomu {
@@ -490,7 +491,17 @@ void App::openLink(const std::string& href) {
             const size_t hash = href.find('#');
             const std::string file = href.substr(0, hash);
             std::error_code ec;
-            const fs::path target = fs::weakly_canonical(fs::u8path(doc_.path).parent_path() / fs::u8path(file), ec);
+            const fs::path dir = fs::u8path(doc_.path).parent_path();
+            const fs::path joined = (dir / fs::u8path(file)).lexically_normal();
+            // 途中のシンボリックリンクがネットワークを指すパスにも触れない（weakly_canonical や is_regular_file が SMB に繋ぎに行く）。
+            // 文書自体が共有にあるとき（利用者が開いた）は、同じ共有の中のリンクは開く
+            if (typeset::md::reachesNetwork(pathString(joined)) && !typeset::md::reachesNetwork(pathString(dir))) {
+                notice_ = T("このリンクは開きません: ", "This link is not opened: ") + href;
+                noticeUntil_ = Clock::now() + std::chrono::seconds(4);
+                logError("mdyomu: ネットワークへのリンクは開かない: " + href);
+                return;
+            }
+            const fs::path target = fs::weakly_canonical(joined, ec);
             if (!file.empty() && isMarkdownFile(target) && fs::is_regular_file(target, ec)) {
                 open(pathString(target));
                 if (hash != std::string::npos && doc_.view) {
