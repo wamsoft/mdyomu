@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <deque>
+#include <functional>
 #include <fstream>
 
 #include "document.hpp"
@@ -141,52 +143,81 @@ struct Library::ScanBudget {
     bool stop() const { return truncated || cancel->load(); }
 };
 
-void Library::scanDir(const fs::path& dir, int depth, std::vector<FileEntry>& out, ScanBudget& b) {
-    std::vector<FileEntry> dirs, files;
-    std::error_code ec;
-    for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
-         it.increment(ec)) {
-        if (b.stop()) return;
-        if (b.visits == 0) {
-            b.truncated = true;
-            break;
+namespace {
+
+/// 走査で読んだフォルダ 1 つ（幅優先で読み、あとで深さ優先に並べる）
+struct ScanNode {
+    FileEntry entry;                 ///< このフォルダ（根は使わない）
+    std::vector<size_t> dirs;        ///< 子のフォルダ（nodes の添字。名前順）
+    std::vector<FileEntry> files;    ///< 直下の Markdown（名前順）
+};
+
+} // namespace
+
+void Library::scanTree(const fs::path& root, std::vector<FileEntry>& out, ScanBudget& b) {
+    // 浅い階層から読む（深さ優先だと、名前順で前にある大きなフォルダが上限を使い切り、後ろのフォルダが出ない）
+    std::vector<ScanNode> nodes(1);
+    nodes[0].entry = FileEntry{std::string(), root, -1, true};
+    std::deque<size_t> queue{0};
+    auto byName = [](const FileEntry& x, const FileEntry& y) { return lower(x.name) < lower(y.name); };
+    while (!queue.empty() && !b.stop()) {
+        const size_t n = queue.front();
+        queue.pop_front();
+        const fs::path dir = nodes[n].entry.path;
+        const int depth = nodes[n].entry.depth + 1;   // 中身の深さ
+        std::vector<FileEntry> dirs, files;
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+             it.increment(ec)) {
+            if (b.cancel->load()) return;
+            if (b.visits == 0) {
+                b.truncated = true;
+                break;
+            }
+            --b.visits;
+            const fs::path p = it->path();
+            const std::string name = pathString(p.filename());
+            std::error_code e2;
+            // シンボリックリンク・ジャンクションのフォルダはたどらない（輪になったり、フォルダの外へ出たりする）
+            if (it->symlink_status(e2).type() == fs::file_type::directory) {
+                if (depth + 1 < kMaxDepth && !skipDir(name)) dirs.push_back(FileEntry{name, p, depth, true});
+            } else if (isMarkdownFile(p)) {
+                files.push_back(FileEntry{name, p, depth, false});
+            }
         }
-        --b.visits;
-        const fs::path p = it->path();
-        const std::string name = pathString(p.filename());
-        std::error_code e2;
-        // シンボリックリンク・ジャンクションのフォルダはたどらない（輪になったり、フォルダの外へ出たりする）
-        if (it->symlink_status(e2).type() == fs::file_type::directory) {
-            if (depth + 1 < kMaxDepth && !skipDir(name)) dirs.push_back(FileEntry{name, p, depth, true});
-        } else if (isMarkdownFile(p)) {
-            files.push_back(FileEntry{name, p, depth, false});
+        std::sort(dirs.begin(), dirs.end(), byName);
+        std::sort(files.begin(), files.end(), byName);
+        nodes[n].files = std::move(files);
+        for (FileEntry& d : dirs) {
+            nodes[n].dirs.push_back(nodes.size());
+            queue.push_back(nodes.size());
+            nodes.push_back(ScanNode{std::move(d), {}, {}});
         }
     }
-    auto byName = [](const FileEntry& a, const FileEntry& b) { return lower(a.name) < lower(b.name); };
-    std::sort(dirs.begin(), dirs.end(), byName);
-    std::sort(files.begin(), files.end(), byName);
-    // フォルダを先に。Markdown を 1 つも含まないフォルダは出さない
-    // 直下のファイルを先に入れる（大きなフォルダで上限に当たっても、直下は出るように）
-    std::vector<FileEntry> mine;
-    for (FileEntry& f : files) {
-        if (b.entries == 0) {
-            b.truncated = true;
-            break;
+    // 深さ優先に並べる（フォルダが先、ファイルが後）。Markdown を 1 つも含まないフォルダは出さない
+    std::function<void(size_t, std::vector<FileEntry>&)> emit = [&](size_t n, std::vector<FileEntry>& dst) {
+        for (size_t c : nodes[n].dirs) {
+            std::vector<FileEntry> sub;
+            emit(c, sub);
+            if (sub.empty()) continue;
+            if (b.entries == 0) {
+                b.truncated = true;
+                continue;
+            }
+            --b.entries;
+            dst.push_back(nodes[c].entry);
+            for (FileEntry& e : sub) dst.push_back(std::move(e));
         }
-        mine.push_back(std::move(f));
-        --b.entries;
-    }
-    // フォルダを先に並べる。Markdown を 1 つも含まないフォルダは出さない
-    for (FileEntry& d : dirs) {
-        if (b.stop()) break;
-        std::vector<FileEntry> sub;
-        scanDir(d.path, depth + 1, sub, b);
-        if (sub.empty()) continue;
-        if (b.entries > 0) --b.entries;
-        out.push_back(std::move(d));
-        for (FileEntry& s : sub) out.push_back(std::move(s));
-    }
-    for (FileEntry& f : mine) out.push_back(std::move(f));
+        for (const FileEntry& f : nodes[n].files) {
+            if (b.entries == 0) {
+                b.truncated = true;
+                break;
+            }
+            --b.entries;
+            dst.push_back(f);
+        }
+    };
+    emit(0, out);
 }
 
 Library::~Library() { stopScan(); }
@@ -210,7 +241,7 @@ void Library::startScan() {
         std::vector<FileEntry> next;
         ScanBudget b;
         b.cancel = &cancel_;
-        scanDir(dir, 0, next, b);
+        scanTree(dir, next, b);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (cancel_) return;
         {

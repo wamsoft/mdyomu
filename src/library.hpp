@@ -88,7 +88,7 @@ public:
 
 private:
     struct ScanBudget;
-    static void scanDir(const std::filesystem::path& dir, int depth, std::vector<FileEntry>& out, ScanBudget& b);
+    static void scanTree(const std::filesystem::path& root, std::vector<FileEntry>& out, ScanBudget& b);
     void stopScan();
 
     std::filesystem::path prefFile_;

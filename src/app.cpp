@@ -340,6 +340,8 @@ void App::openFolder(const std::string& path) {
 
 void App::refreshFiles() {
     files_ = lib_.filesJson(doc_.view ? fs::u8path(doc_.path) : fs::path());
+    // 上限で打ち切ったら末尾に印を残す（知らせは消えるので）。押しても何もしない（activate は範囲の外を無視する）
+    if (lib_.truncated()) files_.push_back(json{{"n", T("…（大きいので一部だけ）", "… (partial: the folder is large)")}, {"d", 0}});
 }
 
 void App::poll() {
