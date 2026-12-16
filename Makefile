@@ -51,7 +51,7 @@ ifneq ($(POCKET_SDK_DIR),)
 CMAKEOPT+=-DMDYOMU_POCKET_SDK_DIR=$(POCKET_SDK_DIR)
 endif
 
-.PHONY: all prebuild build clean run fontdata ui package pin-typeset
+.PHONY: all prebuild build clean run fontdata ui package pin
 
 all: build
 
@@ -88,7 +88,8 @@ deb-image:
 deb:
 	sh packaging/linux/build-in-container.sh
 
-# GitHub から取るときの jtypeset の版（CMakeLists.txt の MDYOMU_TYPESET_TAG）を、jtypeset の main の今のコミットに上げる。
-# REV=<hash> で任意のコミットにも。上げたらコミットする（リリースはこの値で作る）
-pin-typeset:
-	python3 tools/pin_typeset.py $(REV)
+# GitHub から取るときの依存の版（cmake/pins.cmake）を上げる。隣の checkout があればその HEAD（push 済みであること）、
+# 無ければ GitHub の枝の先。DEPS="typeset kzpocket" で一部だけ、DEPS="typeset=<hash>" で任意のコミット。
+# 依存を進めて mdyomu で確かめたら、これで上げてコミットする（リリースはこの値で作る）
+pin:
+	python3 tools/pin_deps.py $(DEPS)

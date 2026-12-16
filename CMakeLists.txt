@@ -4,6 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 #
 # 依存のソース（jtypeset / glyphware / kzpocket / PocketJS）は「ローカルの checkout があればそれ、無ければ GitHub」。
 # 場所は TYPESET_DIR / GLYPHWARE_DIR / KZPOCKET_DIR / POCKETJS_DIR（既定はこのリポジトリの隣）。
+# GitHub から取るときの版はコミットに固定（cmake/pins.cmake。上げるのは make pin）。
 # ほかの依存（FreeType・HarfBuzz・md4c・SDL3 など）は vcpkg（vcpkg.json）。
 
 add_compile_options("$<$<AND:$<C_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C>>:/utf-8>")
@@ -26,31 +27,56 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 
+include(cmake/pins.cmake)
+# *_REV は空なら cmake/pins.cmake の固定の版。試しに別の版で作るときだけ -D で渡す（リリースでは渡さない）
 set(TYPESET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../typeset" CACHE PATH "jtypeset source (fetched from GitHub if missing)")
-# jtypeset はコミットに固定する（リリースを作り直しても同じものができるように。上げるときは make pin-typeset）。
-# 隣に checkout（TYPESET_DIR）があればそちらを使うので、開発中はこの値に縛られない
-set(MDYOMU_TYPESET_TAG "7ef6a963434c2282d3770b1f5236a92cfe280904" CACHE STRING "wamsoft/jtypeset git revision when fetched")
+set(MDYOMU_TYPESET_REV "" CACHE STRING "wamsoft/jtypeset git revision when fetched (empty: cmake/pins.cmake)")
 set(GLYPHWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../glyphware" CACHE PATH "glyphware source (fetched from GitHub if missing)")
-set(MDYOMU_GLYPHWARE_TAG "master" CACHE STRING "wamsoft/glyphware git revision when fetched")
+set(MDYOMU_GLYPHWARE_REV "" CACHE STRING "wamsoft/glyphware git revision when fetched (empty: cmake/pins.cmake)")
 set(KZPOCKET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../kzpocket" CACHE PATH "kzpocket source (fetched from GitHub if missing)")
-set(MDYOMU_KZPOCKET_TAG "main" CACHE STRING "wamsoft/kzpocket git revision when fetched")
+set(MDYOMU_KZPOCKET_REV "" CACHE STRING "wamsoft/kzpocket git revision when fetched (empty: cmake/pins.cmake)")
 set(MDYOMU_POCKET_SDK_DIR "" CACHE PATH "Prebuilt PocketJS C SDK directory (empty: build it from POCKETJS_DIR)")
 set(POCKETJS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pocketjs" CACHE PATH "PocketJS source (fetched from GitHub if missing)")
-set(MDYOMU_POCKETJS_TAG "krkrz-text-provider" CACHE STRING "wamsoft/pocketjs git revision when fetched")
+set(MDYOMU_POCKETJS_REV "" CACHE STRING "wamsoft/pocketjs git revision when fetched (empty: cmake/pins.cmake)")
+foreach(_dep TYPESET GLYPHWARE KZPOCKET POCKETJS)
+    if(NOT MDYOMU_${_dep}_REV)
+        set(MDYOMU_${_dep}_REV "${MDYOMU_PIN_${_dep}}")
+    endif()
+endforeach()
+
+# コミットの hash は浅い clone で取れない（git が浅く取れるのは枝やタグの名前だけ）ので、そのときは全部取る
+function(mdyomu_shallow tag out)
+    if(tag MATCHES "^[0-9a-f]+$")
+        set(${out} FALSE PARENT_SCOPE)
+    else()
+        set(${out} TRUE PARENT_SCOPE)
+    endif()
+endfunction()
+
+# 隣の checkout の HEAD が固定の版と違えば警告する（依存を進めたのに cmake/pins.cmake を上げ忘れると、
+# リリースは古い版で作られてしまう）。checkout が git でなければ何もしない
+function(mdyomu_check_pin name dir tag)
+    find_package(Git QUIET)
+    if(NOT GIT_FOUND OR NOT tag MATCHES "^[0-9a-f]+$")
+        return()
+    endif()
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${dir}" rev-parse HEAD
+        OUTPUT_VARIABLE head OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE r)
+    if(r EQUAL 0 AND NOT head STREQUAL tag)
+        message(WARNING "mdyomu: ${name} の checkout（${dir}）は ${head} で、固定の版 ${tag}（cmake/pins.cmake）と違う。"
+            "この版で確かめ終えたら、push してから make pin で固定を上げてコミットする")
+    endif()
+endfunction()
 
 # ローカルの checkout があれば add_subdirectory、無ければ GitHub から FetchContent
 function(mdyomu_add_source name dir repo tag)
     if(EXISTS "${dir}/CMakeLists.txt")
         message(STATUS "mdyomu: ${name} from ${dir}")
+        mdyomu_check_pin(${name} "${dir}" "${tag}")
         add_subdirectory("${dir}" "${CMAKE_BINARY_DIR}/_local/${name}")
     else()
         message(STATUS "mdyomu: ${name} not found at ${dir}, fetching ${repo}@${tag}")
-        # コミットの hash は浅い clone で取れない（git が枝やタグの名前しか浅く取れない）ので、そのときは全部取る
-        if(tag MATCHES "^[0-9a-f]+$")
-            set(shallow FALSE)
-        else()
-            set(shallow TRUE)
-        endif()
+        mdyomu_shallow("${tag}" shallow)
         FetchContent_Declare(${name} GIT_REPOSITORY ${repo} GIT_TAG ${tag} GIT_SHALLOW ${shallow})
         FetchContent_MakeAvailable(${name})
     endif()
@@ -64,7 +90,7 @@ set(BUILD_SHARED_LIBS OFF)
 #------------------------------------------------------------------------------
 set(GLYPHWARE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLYPHWARE_INSTALL OFF CACHE BOOL "" FORCE)
-mdyomu_add_source(glyphware "${GLYPHWARE_DIR}" https://github.com/wamsoft/glyphware.git ${MDYOMU_GLYPHWARE_TAG})
+mdyomu_add_source(glyphware "${GLYPHWARE_DIR}" https://github.com/wamsoft/glyphware.git ${MDYOMU_GLYPHWARE_REV})
 
 #------------------------------------------------------------------------------
 # jtypeset（組版と Markdown 変換 typeset_md）
@@ -74,14 +100,17 @@ set(TYPESET_BUILD_VIEWER OFF CACHE BOOL "" FORCE)
 set(TYPESET_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
 set(TYPESET_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TYPESET_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
-mdyomu_add_source(typeset "${TYPESET_DIR}" https://github.com/wamsoft/jtypeset.git ${MDYOMU_TYPESET_TAG})
+mdyomu_add_source(typeset "${TYPESET_DIR}" https://github.com/wamsoft/jtypeset.git ${MDYOMU_TYPESET_REV})
 
 #------------------------------------------------------------------------------
 # PocketJS（UI）と kzpocket（組み込みの共通部）
 #------------------------------------------------------------------------------
+if(EXISTS "${POCKETJS_DIR}/tools/pocket.ts")
+    mdyomu_check_pin(pocketjs "${POCKETJS_DIR}" "${MDYOMU_POCKETJS_REV}")   # UI のコンパイラと SDK の元
+endif()
 include(cmake/pocket_sdk.cmake)
 set(KZPOCKET_SDK_DIR "${MDYOMU_POCKET_SDK_RESOLVED}" CACHE PATH "" FORCE)
-mdyomu_add_source(kzpocket "${KZPOCKET_DIR}" https://github.com/wamsoft/kzpocket.git ${MDYOMU_KZPOCKET_TAG})
+mdyomu_add_source(kzpocket "${KZPOCKET_DIR}" https://github.com/wamsoft/kzpocket.git ${MDYOMU_KZPOCKET_REV})
 if(NOT TARGET kzpocket_glyphware)
     message(FATAL_ERROR "kzpocket_glyphware was not built (glyphware target missing)")
 endif()
