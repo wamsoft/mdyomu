@@ -61,3 +61,7 @@ make package       # 配布物を dist/ に（Windows: zip、macOS: mdyomu.app �
   コマンドラインでは `--page`、`--export-pdf out.pdf`（窓を出さずに書き出す。`--set writing=vertical` なども効く）
 - 上の帯の「設定」・Ctrl+, で設定（言語 日本語 / English・配色 明るい / セピア / 暗い・文字の大きさ・行の高さ・本文の書体）。設定は次の起動にも残る
 - 上の帯の「検索」・Ctrl+F で検索欄（日本語は IME で。Enter / F3 で次、Shift+Enter で前、「一覧」で当たりの一覧、Esc で閉じる）、Ctrl+O で開く（ファイルを窓に落としても開く）。相対パスの Markdown へのリンクはアプリの中で開く（ブラウザで開くのは http / https / mailto だけ）
+
+## 使用許諾
+
+MIT License（`LICENSE`）。配布物に同梱するライブラリとフォントの使用許諾は `licenses/`（一覧は `licenses/THIRD-PARTY.txt`）。
