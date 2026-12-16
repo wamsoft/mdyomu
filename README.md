@@ -1,68 +1,229 @@
 # mdyomu
 
-jtypeset（縦書き・横書きの日本語組版）で Markdown を組んで読む、デスクトップ用のビューワー（Windows / macOS / Linux）。
-本文は jtypeset、まわりの UI（メニュー・フォルダの一覧・目次）は PocketJS（kzpocket）で作る。
+Markdown を日本語の組版で読むための、デスクトップ用のビューワーです（Windows / macOS / Linux）。
 
-状態: K6（配布）まで。設計・段階・進捗は [検討.md](検討.md)。
+ブラウザの代わりに、組版ライブラリ [jtypeset](https://github.com/wamsoft/jtypeset) で本文を組みます。約物の詰め・禁則・
+両端揃えといった日本語の組版（JLReq 水準）がかかった状態で読めます。ページ表示に切り替えると、縦書き・段組・見開きでも
+読めます。数式（LaTeX）と mermaid の図もそのまま組みます。
+
+![連続表示（横書き）](docs/images/scroll.png)
+
+## 入手とインストール
+
+GitHub の Releases から、OS に合った配布物を取ってください。どの OS にも、展開して置くだけの**配置版**と**インストーラ版**があります。
+
+| OS | 配置版（展開して置くだけ） | インストーラ版 |
+|---|---|---|
+| Windows（x64） | `mdyomu-<版>-windows-x64.zip` | `mdyomu-<版>-windows-x64-setup.exe` |
+| macOS（x64 / arm64） | `mdyomu-<版>-macos-<arch>.zip`（mdyomu.app） | `mdyomu-<版>-macos-<arch>.dmg` |
+| Linux（x64） | `mdyomu-<版>-linux-x64.tar.gz` | `mdyomu_<版>_amd64.deb` |
+
+- **Windows**: 配置版は zip を展開して `mdyomu.exe` を起動します。インストーラ版は、ユーザーごと（管理者なら全員にも）に入ります。
+  .md の「プログラムから開く」にも加えられます（既定のアプリは変えません）。実行ファイルには署名がまだ無いので、
+  初回は SmartScreen の「詳細情報」→「実行」が要ります
+- **macOS**: `mdyomu.app` を「アプリケーション」に置きます（.dmg なら開いて落とします）。公証はまだしていないので、
+  初回は右クリック →「開く」で起動してください
+- **Linux**: 配置版は tar.gz を展開して `mdyomu` を起動します。.deb は `sudo apt install ./mdyomu_<版>_amd64.deb` で入ります
+  （`/opt/mdyomu` に置き、`/usr/bin/mdyomu` とメニューの項目ができます）
+
+設定（最近使ったもの・表示の設定）は、インストーラ版と macOS では OS の決まった場所（Windows は `%APPDATA%\wamsoft\mdyomu`）に、
+配置版（Windows / Linux）では実行ファイルと同じフォルダの `settings/` に置きます。
+
+## 使い方
+
+1. 起動して、上の帯の「開く」（Ctrl+O）で Markdown のファイルを選びます。ファイルやフォルダを窓に落としても開けます
+2. 左の欄の「目次」で見出しへ飛び、「ファイル」で同じフォルダの別の文書に移ります（「フォルダを開く」でフォルダを選ぶと、
+   中の Markdown が木で並びます）
+3. 文字の大きさは ＋ / −（Ctrl+ホイール）で変えます。窓の幅に合わせて組み直すかは「リフロー」で切り替えます
+4. 縦書きや段組で読みたいとき、印刷の体裁を見たいときは「ページ」でページ表示にします。縦置きの判型なら「見開き」もできます
+5. 「PDF」で、ページ表示の設定のまま PDF に書き出せます
+
+開いている文書のファイルが書き換わると、自動で読み直します（見ている所はそのままです）。エディタで書きながら横で見る、
+という使い方ができます。
+
+コマンドラインからも開けます。
+
+```bash
+mdyomu README.md                       # ファイルを開く
+mdyomu docs/                           # フォルダを開く（左の欄に一覧）
+mdyomu --page --spread novel.md        # ページ表示・見開きで開く
+mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す（--set writing=vertical なども効く）
+```
+
+<details>
+<summary>コマンドラインのオプション</summary>
+
+| オプション | 内容 |
+|---|---|
+| `--set KEY=VALUE` | 設定を 1 つ上書きする（front matter と同じキー。複数可） |
+| `--zoom Z` | 拡大率（1 = 96dpi 相当） |
+| `--fixed` | 窓の幅で組み直さない（設定の幅で組んで画として拡大する） |
+| `--find TEXT` | 検索して当たりを強調する |
+| `--lang LANG` | UI の言語: `auto` / `ja` / `en` |
+| `--theme THEME` | 配色: `light` / `sepia` / `dark` |
+| `--page` | ページ表示で開く |
+| `--spread` / `--spread-pair` | 見開きにする（1 ページ目を単独にする / 1 ページ目から組にする） |
+| `--export-pdf PDF` | 窓を出さずに PDF に書き出して終わる |
+| `--notes MODE` | 脚注の置き方: `end`（文末注。既定）/ `section`（節末注）/ `none` |
+| `--snapshot PNG` / `--view WxH` / `--scroll PT` | 窓を出さずに 1 画面を PNG にする（大きさと表示位置） |
+
+</details>
+
+## 画面
+
+| | |
+|---|---|
+| ![ページ表示・縦書きの見開き](docs/images/vertical-spread.png) | ![mermaid の図](docs/images/mermaid.png) |
+| ページ表示・縦書きの見開き（右から左へ） | mermaid の図（flowchart・sequence など） |
+| ![暗い配色と検索](docs/images/dark-find.png) | ![連続表示](docs/images/scroll.png) |
+| 暗い配色と検索（当たりの一覧も出せる） | 連続表示（窓の幅で組み直す） |
+
+## 機能
+
+**組版**（jtypeset）
+
+- 約物の詰め・禁則・追い込み／追い出し・ぶら下げ・両端揃え。欧文は front matter でハイフネーションのパターンを指定できる
+- 見出しの自動採番、目次、図表番号と相互参照、脚注（文末注・節末注）
+- 表（列幅の自動配分・colspan / rowspan）、コードブロックの色付け、画像（PNG / JPEG / BMP）
+- LaTeX 数式（MicroTeX。数式フォントで組む）、mermaid の図（flowchart / sequence / pie / state / class / er / gantt）
+- ルビ・縦中横・圏点などの記法（[jtypeset の Markdown の手引き](https://wamsoft.github.io/jtypeset/markdown/) と同じ）。
+  front matter で判型・書字方向・段数・書体などを文書ごとに決められる
+
+**表示**
+
+- 連続表示: ページに分けずに、窓の幅で組み直して流す（リフロー）。決まった幅で組んで画として拡大することもできる
+- ページ表示: 判型のページを縦に並べる。縦書き・段組の文書もこのまま読める。縦置きの判型なら見開き
+  （縦書きは右から左。1 ページ目を単独にするか、1 ページ目から組にするかを選べる）
+- 拡大縮小、配色（明るい・セピア・暗い）、文字の大きさ・行の高さ・本文の書体の設定。UI は日本語と英語
+
+**読む**
+
+- 左の欄に目次（今いる見出しを強調）と、フォルダの中の Markdown の木（フォルダが無ければ最近使ったもの）
+- 文書内リンクで飛ぶ・戻る・進む。相対パスの Markdown へのリンクはアプリの中で開く
+- ドラッグで選択して写す（表はタブ区切りで写る）、全選択
+- 検索（日本語は IME で入力。大文字小文字の区別、当たりの一覧）
+- ファイルが書き換わったら自動で読み直す。PDF に書き出す
+
+## 操作
+
+| 操作 | キー・マウス |
+|---|---|
+| スクロール | ホイール、↑↓、PageUp / PageDown（Space）、Home / End |
+| 拡大・縮小 | Ctrl+ホイール（Mac は ⌘ も）、＋ / −、0 か拡大率を押すと 100% |
+| リフローの切り替え | M、上の帯の「リフロー」 |
+| 開く | Ctrl+O、ファイルを窓に落とす |
+| フォルダを開く | Ctrl+Shift+O、左の欄の「フォルダを開く」、フォルダを窓に落とす |
+| 左の欄の出し入れ | Ctrl+B、上の帯の ☰ |
+| リンク | クリック（文書内は飛ぶ）。戻るは Backspace / Alt+←、進むは Alt+→ |
+| 選択・写す | ドラッグ、Ctrl+C、Ctrl+A で全選択 |
+| 検索 | Ctrl+F、上の帯の「検索」。Enter / F3 で次、Shift+Enter で前、Esc で閉じる |
+| 読み直す | F5 / Ctrl+R |
+| ページ表示・見開き・PDF | 上の帯の「ページ」「見開き」「PDF」 |
+| 設定 | Ctrl+,、上の帯の「設定」 |
+| 終わる | Ctrl+Q |
+
+## 安全のための制限
+
+開く文書は、信頼できないもの（ダウンロードしたものなど）として扱います。
+
+- リンクで OS に渡す（ブラウザ・メールで開く）のは `http:` `https:` `mailto:` だけです。それ以外（`file:`、実行ファイルへのパス、
+  独自のプロトコル）は開かずに下の帯に出します
+- front matter の外部コマンドのハンドラ（`math.handler: command`）は使いません
+- 文書のフォルダの外のネットワークのパス（`\\host\share`。シンボリックリンク経由も）の画像・フォント・リンク先は開きません
+  （Windows で SMB に繋ぎに行かないように）。読むファイルは 256MB まで、画像は 6400 万画素までです
+- 深い入れ子・大きすぎる図・巨大な展開で、落ちたり止まったりしないように上限を掛けています（jtypeset の `md::Safety` と入れ子の上限）
+- フォルダの一覧は、シンボリックリンク・ジャンクションのフォルダをたどりません。大きなフォルダは裏で読み、見る項目の数に上限があります
+
+## 使っているライブラリ
+
+| ライブラリ | 版 | 用途 | ライセンス |
+|---|---|---|---|
+| [jtypeset](https://github.com/wamsoft/jtypeset) | main | 組版（Markdown の変換・行分割・ページ組版・PDF） | MIT |
+| [glyphware](https://github.com/wamsoft/glyphware) | master | フォント層（FreeType + HarfBuzz の包み、SheenBidi） | MIT |
+| [kzpocket](https://github.com/wamsoft/kzpocket) | main | UI の実行環境（PocketJS の .pkb を動かす） | MIT |
+| [PocketJS](https://github.com/wamsoft/pocketjs)（fork、`krkrz-text-provider`） | — | UI の記述（Solid + Tailwind 風のクラス）とコンパイラ | MIT |
+| [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | kzpocket に同梱 | UI の JavaScript エンジン | MIT |
+| [SDL3](https://libsdl.org/) | 3.4.8 | 窓・入力・描画（SDL_Renderer） | zlib |
+| [FreeType](https://freetype.org/) | 2.14.3 | フォントの読み込み・ラスタ化 | FTL |
+| [HarfBuzz](https://harfbuzz.github.io/) | 14.2.0 | シェイピング・PDF のサブセット化 | MIT |
+| [SheenBidi](https://github.com/Tehreer/SheenBidi) | glyphware に同梱 | 双方向テキスト（UAX #9） | Apache-2.0 |
+| [libunibreak](https://github.com/adah1972/libunibreak) | 7.0 | 行分割の機会（UAX #14） | zlib |
+| [md4c](https://github.com/mity/md4c) | 0.5.3 | Markdown の解析 | MIT |
+| [Lexilla](https://github.com/ScintillaOrg/lexilla) | 5.6.0 | コードブロックの色付け | Lexilla / Scintilla |
+| [MicroTeX](https://github.com/NanoMichael/MicroTeX) | — | LaTeX 数式 | MIT |
+| [tinyxml2](https://github.com/leethomason/tinyxml2) | 11.0.0 | MicroTeX の数式フォントの定義の読み込み | zlib |
+| [libpng](http://www.libpng.org/pub/png/libpng.html) / [zlib](https://zlib.net/) | 1.6.58 / 1.3.2 | PNG・圧縮 | libpng / zlib |
+| [stb_image](https://github.com/nothings/stb) | 2024-07-29 | 画像の読み込み | MIT / Public Domain |
+| [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | アプリと UI のやりとり・設定 | MIT |
+| [Noto Sans / Serif JP](https://fonts.google.com/noto)、Noto Sans Symbols 2、Noto Color Emoji | — | 同梱のフォント | SIL OFL 1.1 |
+
+版は 2026-12 の時点のものです（vcpkg の baseline と、各リポジトリの取り込み元のブランチ）。配布物には各ライブラリとフォントの
+使用許諾を `licenses/` に同梱しています（一覧は `licenses/THIRD-PARTY.txt`）。
+
+---
+
+ここから下は開発者向けです。
 
 ## ビルド
 
-`VCPKG_ROOT` を設定しておく。依存（jtypeset・glyphware・kzpocket・PocketJS）は、隣（`../typeset` など）か
-`local.mk` で指定した checkout があればそれを、無ければ GitHub から取る。PocketJS の C SDK を作るのに bun と Rust（cargo）が要る。
+`VCPKG_ROOT` を設定しておきます。依存（jtypeset・glyphware・kzpocket・PocketJS）は、隣（`../typeset` など）か
+`local.mk` で指定した checkout があればそれを、無ければ GitHub から取ります。PocketJS の C SDK を作るのに bun と Rust（cargo）が要ります。
 
 ```bash
 make fontdata      # Noto フォント → data/
 make prebuild      # cmake --preset（local.mk の GLYPHWARE_DIR / KZPOCKET_DIR / POCKETJS_DIR / POCKET_SDK_DIR を渡す）
 make build
 make run ARGS=path/to/file.md
-make ui            # ui/ を直したら data/mdyomu.pkb を作り直す
-make package       # 配布物を dist/ に（Windows: zip、macOS: mdyomu.app の zip、Linux: tar.gz）
+make ui            # ui/ を直したら data/mdyomu.pkb を作り直す（PocketJS の checkout は POCKETJS_DIR）
+make package       # 配布物を dist/ に
 ```
 
-## 配布
+## 配布物の作り方
 
-`make package`（`tools/package.py`）で OS ごとに 2 つ作る。
+`make package`（`tools/package.py`）で、OS ごとに配置版とインストーラ版を作ります（Windows のインストーラは Inno Setup、
+macOS は .dmg、Linux は .deb）。
 
-| | 配置版（展開して置くだけ） | インストーラ版 |
-|---|---|---|
-| Windows | `mdyomu-<版>-windows-x64.zip` | `mdyomu-<版>-windows-x64-setup.exe`（Inno Setup。ユーザーごと、管理者なら全員にも） |
-| macOS | `mdyomu-<版>-macos-<arch>.zip`（mdyomu.app） | `mdyomu-<版>-macos-<arch>.dmg` |
-| Linux | `mdyomu-<版>-linux-x64.tar.gz` | `mdyomu_<版>_amd64.deb`（/opt/mdyomu、/usr/bin/mdyomu） |
+- 中身は実行ファイルと `data/`（UI・ようこそ・Noto フォント・MicroTeX の数式フォント）・`licenses/`・`README.txt`。
+  `data/` は実行ファイルの場所（とその親）から探すので、どこに置いても、どこから起動してもかまいません
+- 配置版（Windows / Linux）は `portable.txt` を同梱し、設定を同じフォルダの `settings/` に置きます
+- リリースは GitHub Actions の `release`（タグ `v*` を push すると Release の下書きに付く）。開発中は CI を使わず、
+  区切りで各 OS の実機で確かめます
+- macOS 版は ad-hoc 署名だけで公証していません。Windows も署名していません
+- アイコンは `packaging/icon/mdyomu.svg`。直したら `python tools/make_icons.py`（Inkscape と Pillow が要る）で ico / icns / png を作り直してコミットします
+- README のスクリーンショット（`docs/images/`）は、配置版を展開した `mdyomu --snapshot` で撮っています（手元の設定が写らないように）
 
-- 中身は実行ファイルと `data/`（UI・ようこそ・Noto フォント・MicroTeX の数式フォント）・`licenses/`（使用許諾。一覧は
-  `licenses/THIRD-PARTY.txt`）・`README.txt`。`data/` は実行ファイルの場所から探すので、どこに置いても、どこから起動してもよい
-- 配置版（Windows / Linux）は `portable.txt` を同梱し、設定を同じフォルダの `settings/` に置く。インストーラ版と macOS は
-  OS の決まった場所（`%APPDATA%\wamsoft\mdyomu` など）
-- Windows のインストーラは任意で .md の「プログラムから開く」に加える（既定のアプリは変えない）。アンインストールで消える
-- リリースは GitHub Actions の `release`（手動で走らせると artifact、タグ `v*` を push すると Release の下書きに付く）。
-  macOS 版は ad-hoc 署名だけで公証していない（初回は右クリック →「開く」）。Windows も署名していない
-- アイコンは `packaging/icon/mdyomu.svg`。直したら `python tools/make_icons.py`（Inkscape と Pillow が要る）で ico / icns / png を作り直してコミットする
+## 構造
 
-## 安全のための制限
+```
+src/main.cpp        起動・引数・data/ の場所探し
+src/app.*           窓とメインループ。本文（タイル）を帯の間に描き、その上に UI を重ねる。入力・設定・状態の保存
+src/document.*      文書: Markdown を jtypeset の typeset_md で Flow にし、連続モードで組み、索引を作る。幅を変えての組み直し
+src/tiles.hpp       本文の表示位置とタイル（横幅いっぱい × 512px の帯。ワーカースレッドで見えている所と上下を先に描く）
+src/marks.*         選択範囲と検索の当たりの強調（タイルは汚さず、組み立てた画面に掛け合わせる）
+src/library.*       フォルダの Markdown の一覧（裏のスレッドで走査）、最近使ったもの、前回の状態
+src/ui_layer.*      まわりの UI: PocketJS の .pkb を kzpocket の PocketView で動かす
+src/sdl_mesh2d.*    kzpocket が UI を描く 2D メッシュの関数表を SDL_Renderer で実装
+ui/main.tsx         UI（上下の帯・左の欄・検索欄・設定）。make ui で data/mdyomu.pkb にコンパイル
+host/               UI とアプリの約束（pocket.host.json）
+tools/              package.py（配布物）、make_icons.py（アイコン）、build_ui.sh（UI のコンパイル）
+```
 
-開く文書は信頼できないもの（ダウンロードしたものなど）として扱う。
+## 実装のポイント
 
-- リンクで OS に渡す（ブラウザ・メールで開く）のは `http:` `https:` `mailto:` だけ。それ以外（`file:`、exe へのパス、独自の
-  プロトコル）は開かずに下の帯に出す。相対パスの Markdown はアプリの中で開く
-- front matter の外部コマンドのハンドラ（`math.handler: command`）は使わない
-- 文書のフォルダの外の UNC（`\\host\share`）の画像・フォントは開かない（Windows で SMB に繋ぎに行かない）。
-  読むファイルは 256MB まで、画像は 6400 万画素まで
-- 深い入れ子・大きすぎる mermaid の図で落ちたり止まったりしない（jtypeset の `md::Safety` と入れ子の上限）
-- フォルダの一覧はシンボリックリンク・ジャンクションのフォルダをたどらない
+- **本文はアプリ、まわりは UI**: 本文は jtypeset の連続モード（ページに分けずに 1 本で組み、ブロックごとの表示リストにする）で
+  組み、ラスタ backend でタイルに描きます。上下の帯・左の欄・ダイアログは PocketJS（Solid の JSX）で書き、kzpocket で動かして
+  本文の上に重ねます。アプリ → UI は状態を丸ごと JSON で送り、UI → アプリは操作を JSON 1 行で返します
+- **GPU は使わない**: kzpocket が UI を描くのに要るのはテクスチャの作成・更新・解放と 2D メッシュの描画の 4 つだけなので、
+  SDL_Renderer で実装しています（各 OS の描画 API で動き、kzgpu 本体は要らない）
+- **見えている所だけ描く**: 文書をブロックの縦位置で二分探索し、ブロックの中は縦の帯の索引で引いて、見えている行だけを
+  ワーカースレッドでタイルに描きます。タイルの切り方によらず同じ絵になるように、ブロックの原点を整数ピクセルに置きます
+- **幅を変えたときの組み直し**: シェイピングの結果をキャッシュして行分割からやり直し、さらに見えている所のブロックだけを先に
+  組み直して見せます（残りは後から）。組み直しの前後で同じ行が同じ位置に来るよう、位置を控えて戻します
+- **ページ表示**: 同じ Flow を判型のページに組み（縦書き・段組もそのまま）、ページの絵を並べます。PDF の書き出しも同じ結果から
+- **信頼できない文書**: 上の「安全のための制限」の通り。制限の中身は jtypeset の `md::Safety` と、アプリ側のリンクの扱い
 
-## 操作
-
-- ホイール・↑↓・PageUp/PageDown・Home/End でスクロール、Ctrl+ホイール・＋/− で拡大縮小、0 で 100%
-- M でリフロー（窓の幅で組み直す）の切り替え、F5 / Ctrl+R で読み直す
-- 左の欄は目次とファイルのタブ。目次の項目を押すと飛ぶ。ファイルの欄はフォルダの中の Markdown（フォルダが無ければ最近使ったもの）。
-  Ctrl+B で左の欄の出し入れ
-- フォルダは「フォルダを開く」・Ctrl+Shift+O・窓に落とす・`mdyomu フォルダ` で開く。開いている文書が書き換わったら読み直す（見ている行はそのまま）
-- リンクをクリックで開く（文書内は飛ぶ。Backspace / Alt+← で戻る、Alt+→ で進む）、ドラッグで選択、Ctrl+C で写す
-- 上の帯の「ページ」でページ表示（判型のページを縦に並べる。縦書き・段組の文書もこのまま見られる）、縦置きの判型なら「見開き」（縦書きは右から左。1 ページ目を単独にするか 1 ページ目から組にするかは設定で選ぶ）。「PDF」で PDF に書き出す。
-  コマンドラインでは `--page`、`--export-pdf out.pdf`（窓を出さずに書き出す。`--set writing=vertical` なども効く）
-- 上の帯の「設定」・Ctrl+, で設定（言語 日本語 / English・配色 明るい / セピア / 暗い・文字の大きさ・行の高さ・本文の書体）。設定は次の起動にも残る
-- 上の帯の「検索」・Ctrl+F で検索欄（日本語は IME で。Enter / F3 で次、Shift+Enter で前、「一覧」で当たりの一覧、Esc で閉じる）、Ctrl+O で開く（ファイルを窓に落としても開く）。相対パスの Markdown へのリンクはアプリの中で開く（ブラウザで開くのは http / https / mailto だけ）
+設計の経緯・段階・進捗は [検討.md](検討.md) にあります。
 
 ## 使用許諾
 
-MIT License（`LICENSE`）。配布物に同梱するライブラリとフォントの使用許諾は `licenses/`（一覧は `licenses/THIRD-PARTY.txt`）。
+MIT License（[LICENSE](LICENSE)）。配布物に同梱するライブラリとフォントの使用許諾は `licenses/`（一覧は `licenses/THIRD-PARTY.txt`）。
