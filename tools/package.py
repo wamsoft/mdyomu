@@ -239,6 +239,19 @@ def write_readme(path, version, osname, kind):
         f.write(text)
 
 
+def check_macos_minos(exe, plist):
+    """実行ファイルの最低の macOS（otool の minos）が Info.plist の LSMinimumSystemVersion より新しければ警告する"""
+    m = re.search(r"<key>LSMinimumSystemVersion</key>\s*<string>([0-9.]+)</string>", plist)
+    if not m or not shutil.which("otool"):
+        return
+    out = subprocess.run(["otool", "-l", exe], capture_output=True, text=True).stdout
+    found = re.findall(r"^\s*minos\s+([0-9.]+)", out, re.M)
+    ver = lambda v: tuple(int(x) for x in v.split("."))
+    if found and max(map(ver, found)) > ver(m.group(1)):
+        warn(f"mdyomu の minos {max(found, key=ver)} が LSMinimumSystemVersion {m.group(1)} より新しい"
+             "（CMAKE_OSX_DEPLOYMENT_TARGET と vcpkg の triplet を見直す）")
+
+
 def stage_tree(cache, build, exe, stage, osname, version, kind):
     """配布物の中身を stage に組み立てる（macOS は stage/mdyomu.app）"""
     if os.path.exists(stage):
@@ -254,6 +267,7 @@ def stage_tree(cache, build, exe, stage, osname, version, kind):
             plist = f.read().replace("{version}", version)
         with open(os.path.join(app, "Info.plist"), "w", encoding="utf-8", newline="\n") as f:
             f.write(plist)
+        check_macos_minos(exe, plist)
         write_readme(os.path.join(stage, "README.txt"), version, osname, kind)
         if shutil.which("codesign"):
             # ad-hoc 署名（arm64 は署名の無いバイナリを動かせない。公証は後）

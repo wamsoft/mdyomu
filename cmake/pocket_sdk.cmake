@@ -93,8 +93,13 @@ if(NOT MDYOMU_POCKET_SDK_RESOLVED)
 			endif()
 		endif()
 		message(STATUS "PocketJS SDK: building ${_triple} from ${_pocket_src} (first time takes a few minutes)")
+		# macOS: cargo と cc クレートは MACOSX_DEPLOYMENT_TARGET を見る。渡さないと C の部分がビルドした Mac の版向けになる
+		set(_pocket_env "")
+		if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+			set(_pocket_env "${CMAKE_COMMAND}" -E env "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+		endif()
 		execute_process(
-			COMMAND "${MDYOMU_BUN}" tools/pocket.ts sdk build --triple ${_triple} --out "${_pocket_built}"
+			COMMAND ${_pocket_env} "${MDYOMU_BUN}" tools/pocket.ts sdk build --triple ${_triple} --out "${_pocket_built}"
 			WORKING_DIRECTORY "${_pocket_src}"
 			RESULT_VARIABLE _r
 			OUTPUT_VARIABLE _out ERROR_VARIABLE _out)
