@@ -163,7 +163,12 @@ int run(int argc, char** argv) {
                           "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
                           "/System/Library/Fonts/Apple Symbols.ttf",   // ▾ ▸ など（Noto Sans JP にもヒラギノにも無い）
                           "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                          "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "data/Noto-COLRv1.ttf"}) {
+                          "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                          // ☰ ▾ ▸ ▴ など（Noto Sans JP にも Noto Sans CJK にも無い。Linux では Apple Symbols の代わり）
+                          "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+                          "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+                          "/usr/share/fonts/google-noto/NotoSansSymbols2-Regular.ttf",
+                          "data/Noto-COLRv1.ttf"}) {
         o.uiFonts.push_back(f);
     }
     if (o.input.empty() && o.folder.empty()) {
