@@ -35,12 +35,19 @@ type State = {
   theme: string;      // 配色（"light" / "sepia" / "dark"）
   settingsOpen: boolean;
   settings: Settings;
+  find: Find;         // 検索欄（文字はアプリが受けて送ってくる）
   paged: boolean;     // ページ単位で表示している
   page: number;       // 表示しているページ（1 始まり）
   pages: number;
   pageLast: number;      // 見開きで見ている段の最後のページ
   spread: boolean;       // 見開きの設定
   spreadActive: boolean; // 見開きで並べている（縦置きの判型のときだけ）
+};
+
+type FindItem = { pre: string; hit: string; post: string };   // 当たりと前後の文字
+type Find = {
+  open: boolean; query: string; preedit: string; count: number; current: number;
+  list: boolean; items: FindItem[]; ignoreCase: boolean;
 };
 
 type Settings = {
@@ -65,6 +72,11 @@ type Command =
   | { type: "view" }
   | { type: "exportPdf" }
   | { type: "spread" }
+  | { type: "find"; open: boolean; clear?: boolean }
+  | { type: "findStep"; back: boolean }
+  | { type: "findHit"; index: number }
+  | { type: "findList" }
+  | { type: "findCase" }
   | { type: "set"; key: string; value: string | number };
 
 const initial: State = {
@@ -73,6 +85,7 @@ const initial: State = {
   sidebar: true, sidebarWidth: 260, toc: [], current: -1, tab: "toc", folder: "", files: [], recent: [],
   progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false,
   settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false, spreadCover: true },
+  find: { open: false, query: "", preedit: "", count: 0, current: -1, list: false, items: [], ignoreCase: true },
   paged: false, page: 0, pages: 0, pageLast: 0, spread: false, spreadActive: false,
 };
 
@@ -119,23 +132,26 @@ function ListPane(props: {
   height: () => number;    // 欄の高さ
   width: () => number;
   follow?: () => number;   // 見えるようにする行（-1 = 無し）
+  left?: () => number;     // 欄の左端（既定 0）
+  itemH?: number;          // 行の高さ（既定 ITEM_H）
   children: any;
 }) {
   const [scroll, setScroll] = createSignal(0);
-  const maxScroll = () => Math.max(0, props.count() * ITEM_H - props.height());
+  const rowH = () => props.itemH ?? ITEM_H;
+  const maxScroll = () => Math.max(0, props.count() * rowH() - props.height());
   const clamp = (v: number) => Math.min(Math.max(0, v), maxScroll());
   onScroll((e) => {
-    if (modal() || e.x >= props.width() || e.y < props.top() || e.y >= props.top() + props.height()) return false;
+    if (modal() || e.x >= props.width() || (props.left && e.x < props.left()) || e.y < props.top() || e.y >= props.top() + props.height()) return false;
     setScroll(clamp(scroll() + e.dy));
     return true;
   });
   createEffect(() => {
     const cur = props.follow ? props.follow() : -1;
     if (cur < 0) return;
-    const y = cur * ITEM_H;
+    const y = cur * rowH();
     const sc = scroll();
     if (y < sc) setScroll(clamp(y));
-    else if (y + ITEM_H > sc + props.height()) setScroll(clamp(y + ITEM_H - props.height()));
+    else if (y + rowH() > sc + props.height()) setScroll(clamp(y + rowH() - props.height()));
   });
   createEffect(() => setScroll(clamp(scroll())));   // 項目が減ったらはみ出さないように
   return (
@@ -372,6 +388,80 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
   );
 }
 
+// 検索欄（アプリの findRect と同じ大きさ）
+const FIND_W = 400, FIND_H = 40, FIND_ROW_H = 44, FIND_ROWS = 7, FIND_MARGIN = 8;
+
+function IconButton(props: { label: string; active?: boolean; onPress: () => void }) {
+  return (
+    <View
+      class={props.active
+        ? "h-[28] min-w-[28] px-2 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500"
+        : "h-[28] min-w-[28] px-2 shrink-0 rounded-md items-center justify-center bg-slate-600 focus:bg-slate-500 active:bg-sky-700"}
+      focusable
+      onPress={props.onPress}
+    >
+      <Text class="text-sm text-white">{props.label}</Text>
+    </View>
+  );
+}
+
+function FindBox(props: { s: () => State; send: (c: Command) => void }) {
+  const s = props.s;
+  const f = () => s().find;
+  const w = () => Math.min(FIND_W, s().width - 2 * FIND_MARGIN);
+  const rows = () => Math.min(f().items.length, FIND_ROWS);
+  const listH = () => (f().list && f().items.length > 0 ? rows() * FIND_ROW_H + 8 : 0);
+  const listTop = () => s().top + FIND_MARGIN + FIND_H;
+  const count = () => (f().query === "" ? "" : f().count === 0 ? tr("なし", "None") : (f().current + 1) + " / " + f().count);
+  return (
+    <View
+      class="absolute flex-col rounded-lg bg-slate-700 overflow-hidden"
+      style={{ width: w(), height: FIND_H + listH(), insetL: s().width - FIND_MARGIN - w(), insetT: s().top + FIND_MARGIN }}
+    >
+      <View class="h-[40] shrink-0 flex-row items-center gap-1 px-2">
+        {/* 入力欄（文字・変換中の文字・カーソルはアプリが送る） */}
+        <View class="flex-1 min-w-0 h-[28] flex-row items-center px-2 rounded-md bg-white overflow-hidden"
+              focusable onPress={() => props.send({ type: "find", open: true })}>
+          <Show when={f().query === "" && f().preedit === ""}>
+            <Text class="text-sm text-slate-400">{tr("検索", "Find")}</Text>
+          </Show>
+          <Text class="text-sm text-slate-900">{f().query}</Text>
+          <Text class="text-sm text-sky-700 font-bold">{f().preedit}</Text>
+          <Text class="text-sm text-sky-600">▏</Text>
+        </View>
+        <View class="w-[56] shrink-0 items-center justify-center">
+          <Text class="text-xs text-slate-200">{count()}</Text>
+        </View>
+        <IconButton label="↑" onPress={() => props.send({ type: "findStep", back: true })} />
+        <IconButton label="↓" onPress={() => props.send({ type: "findStep", back: false })} />
+        <IconButton label="Aa" active={!f().ignoreCase} onPress={() => props.send({ type: "findCase" })} />
+        <IconButton label={tr("一覧", "List")} active={f().list} onPress={() => props.send({ type: "findList" })} />
+        <IconButton label="×" onPress={() => props.send({ type: "find", open: false, clear: true })} />
+      </View>
+      <Show when={listH() > 0}>
+        <ListPane count={() => f().items.length} top={listTop} height={() => rows() * FIND_ROW_H} itemH={FIND_ROW_H}
+                  width={() => s().width} follow={() => f().current} left={() => s().width - FIND_MARGIN - w()}>
+          <For each={f().items}>
+            {(it, i) => (
+              <View
+                class={i() === f().current
+                  ? "h-[44] shrink-0 flex-row items-center px-3 overflow-hidden bg-sky-800 focus:bg-sky-700"
+                  : "h-[44] shrink-0 flex-row items-center px-3 overflow-hidden focus:bg-slate-600 active:bg-sky-800"}
+                focusable
+                onPress={() => props.send({ type: "findHit", index: i() })}
+              >
+                <Text class="text-sm text-slate-300">{it.pre}</Text>
+                <Text class="text-sm text-yellow-300 font-bold">{it.hit}</Text>
+                <Text class="text-sm text-slate-300">{it.post}</Text>
+              </View>
+            )}
+          </For>
+        </ListPane>
+      </Show>
+    </View>
+  );
+}
+
 function App() {
   const [s, setS] = createSignal<State>(initial);
   const overlay = connectOverlay<State, Command>((v) => {
@@ -437,6 +527,7 @@ function App() {
           <Text class="text-sm text-white">{tr("リフロー", "Reflow")}</Text>
         </View>
         </Show>
+        <Button label={tr("検索", "Find")} onPress={() => send({ type: "find", open: !s().find.open, clear: false })} />
         <Button label="PDF" onPress={() => send({ type: "exportPdf" })} />
         <Button label={tr("設定", "Settings")} onPress={() => send({ type: "settings" })} />
       </View>
@@ -458,6 +549,9 @@ function App() {
         <View class="flex-1" />
         <Text class={s().theme === "dark" ? "text-xs text-slate-400" : "text-xs text-slate-600"}>{s().status}</Text>
       </View>
+      <Show when={s().find.open}>
+        <FindBox s={s} send={send} />
+      </Show>
       <Show when={s().settingsOpen}>
         <SettingsDialog s={s} send={send} />
       </Show>

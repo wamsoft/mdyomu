@@ -19,7 +19,7 @@ Click "Open" in the top bar or press **Ctrl+O** to choose a Markdown file, or dr
 | Open a folder | "Open folder", Ctrl+Shift+O, or drop a folder onto the window |
 | Follow a link | Click (links inside the document jump; Backspace goes back, Alt+→ forward) |
 | Select / copy | Drag, Ctrl+C, Ctrl+A selects all |
-| Find | Ctrl+F (Enter / F3 for next, Esc to close) |
+| Find | "Find" in the top bar, or Ctrl+F (Enter / F3 for next, Shift+Enter for previous, "List" shows all matches, Esc to close) |
 | Reload | F5 / Ctrl+R (the file is reloaded automatically when it changes) |
 | Page view | "Pages" in the top bar (pages of the paper size; vertical writing and columns work here). "Scroll" goes back. "Spread" shows facing pages for portrait paper |
 | Export PDF | "PDF" in the top bar (laid out with the page settings) |

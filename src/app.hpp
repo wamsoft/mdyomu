@@ -15,6 +15,7 @@ struct AppOptions {
     float zoom = 1.0f;
     bool reflow = true;          ///< 窓の幅で組み直す
     std::string find;            ///< 起動時に検索する文字列
+    bool findList = false;       ///< 起動時に検索結果の一覧を出す
     std::string lang;            ///< UI の言語（auto / ja / en。空 = 設定のまま）
     std::string theme;           ///< 配色（light / sepia / dark。空 = 設定のまま）
     bool page = false;           ///< ページ単位で表示する
