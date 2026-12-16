@@ -51,7 +51,7 @@ ifneq ($(POCKET_SDK_DIR),)
 CMAKEOPT+=-DMDYOMU_POCKET_SDK_DIR=$(POCKET_SDK_DIR)
 endif
 
-.PHONY: all prebuild build clean run fontdata ui package
+.PHONY: all prebuild build clean run fontdata ui package pin-typeset
 
 all: build
 
@@ -87,3 +87,8 @@ deb-image:
 
 deb:
 	sh packaging/linux/build-in-container.sh
+
+# GitHub から取るときの jtypeset の版（CMakeLists.txt の MDYOMU_TYPESET_TAG）を、jtypeset の main の今のコミットに上げる。
+# REV=<hash> で任意のコミットにも。上げたらコミットする（リリースはこの値で作る）
+pin-typeset:
+	python3 tools/pin_typeset.py $(REV)

@@ -25,7 +25,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # タグで作るリリースは、jtypeset をコミットに固定していること（CMakeLists.txt の MDYOMU_TYPESET_TAG）。
+  # 枝の名前のままだと、作った日の main を拾い、作り直すと別のものになる
+  pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: jtypeset is pinned to a commit
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag=$(grep -oE 'set\(MDYOMU_TYPESET_TAG "[^"]*"' CMakeLists.txt | cut -d'"' -f2)
+          echo "MDYOMU_TYPESET_TAG=$tag"
+          echo "$tag" | grep -qE '^[0-9a-f]{40}$' || { echo "::error::jtypeset がコミットに固定されていない（make pin-typeset）"; exit 1; }
+
   build:
+    needs: pins
     strategy:
       fail-fast: false
       matrix:
@@ -155,6 +169,7 @@ jobs:
   # ビルドは packaging/linux/Dockerfile のコンテナ、smoke test はランナーで走らせる
   # （新しい glibc は古いバイナリを動かせるので、ここでは out of the box で動く）。
   build-linux:
+    needs: pins
     runs-on: ubuntu-latest
     steps:
       # ビルドのイメージ（sniper SDK、約 6GB）と vcpkg のビルドでランナーの空き（約 14GB）が尽きるので、
