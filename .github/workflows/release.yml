@@ -1,9 +1,11 @@
-# 配布物を作る（Windows zip / macOS .app の zip（arm64・x64）/ Linux tar.gz）
+# 配布物を作る。OS ごとに配置版（展開して置くだけ）とインストーラ版の 2 つ
+#   Windows: zip / setup.exe（Inno Setup）  macOS: .app の zip / .dmg（arm64・x64）  Linux: tar.gz / .deb
 #
 # - 手動（Actions の画面の "Run workflow"）: 3 OS でビルドして配布物を artifact に上げる
 # - タグ v* を push: 同じものを作り、GitHub の Release（下書き）に付ける。版はタグから取る（v0.1.0 → 0.1.0）
 #
 # 中身は tools/package.py（フォント・UI・MicroTeX の資源・使用許諾を data/ と licenses/ に入れる）。
+# Rust のクレートの使用許諾を集めるのに cargo を使う（SDK を作るのと同じ）。
 # macOS は ad-hoc 署名だけ（公証は後）。初回は右クリック →「開く」
 
 name: release
@@ -115,6 +117,12 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="$(grep -oE 'project\(mdyomu VERSION [0-9.]+' CMakeLists.txt | awk '{print $3}')-${GITHUB_SHA::7}"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
       - name: Package
         shell: bash
         run: python tools/package.py build/${{ matrix.preset }} --out dist --version ${{ steps.ver.outputs.version }}
@@ -125,7 +133,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
-          f=$(ls "$GITHUB_WORKSPACE"/dist/mdyomu-*.{zip,tar.gz} 2>/dev/null | head -1)
+          f=$(ls "$GITHUB_WORKSPACE"/dist/mdyomu-*.zip "$GITHUB_WORKSPACE"/dist/mdyomu-*.tar.gz 2>/dev/null | head -1)
           case "$f" in *.zip) unzip -q "$f" ;; *) tar xzf "$f" ;; esac
           exe=$(find . -type f \( -name mdyomu.exe -o -path '*/MacOS/mdyomu' -o -name mdyomu \) | head -1)
           echo "exe: $exe"
@@ -137,6 +145,9 @@ jobs:
           path: |
             dist/mdyomu-*.zip
             dist/mdyomu-*.tar.gz
+            dist/mdyomu-*-setup.exe
+            dist/mdyomu-*.dmg
+            dist/mdyomu_*.deb
             dist/smoke-*.png
           if-no-files-found: error
 
@@ -155,4 +166,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "mdyomu ${GITHUB_REF_NAME#v}" \
             --notes "macOS 版は署名・公証していません。初回は右クリック →「開く」で起動してください。" \
-            dist/mdyomu-*.zip dist/mdyomu-*.tar.gz
+            dist/mdyomu-*.zip dist/mdyomu-*.tar.gz dist/mdyomu-*-setup.exe dist/mdyomu-*.dmg dist/mdyomu_*.deb

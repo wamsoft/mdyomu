@@ -17,7 +17,7 @@ Click "Open" in the top bar or press **Ctrl+O** to choose a Markdown file, or dr
 | Reflow (relayout to the window width) | M, or "Reflow" in the top bar |
 | Contents / files | Tabs in the left pane. Click an item to jump or open. Ctrl+B shows or hides the pane |
 | Open a folder | "Open folder", Ctrl+Shift+O, or drop a folder onto the window |
-| Follow a link | Click (links inside the document jump; Backspace goes back, Alt+→ forward) |
+| Follow a link | Click (links inside the document jump; Backspace goes back, Alt+→ forward. Only http / https / mailto links open in the browser) |
 | Select / copy | Drag, Ctrl+C, Ctrl+A selects all |
 | Find | "Find" in the top bar, or Ctrl+F (Enter / F3 for next, Shift+Enter for previous, "List" shows all matches, Esc to close) |
 | Reload | F5 / Ctrl+R (the file is reloaded automatically when it changes) |

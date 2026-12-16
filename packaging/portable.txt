@@ -1,0 +1,5 @@
+このファイルがあると、mdyomu は設定をこのフォルダの settings/ に保存します（配置版）。
+消すと OS の決まった場所（Windows は %APPDATA%\wamsoft\mdyomu）に保存します。
+
+While this file exists, mdyomu saves its settings in settings/ in this folder (portable mode).
+Delete it to save them in the usual place of the OS instead.

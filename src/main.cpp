@@ -144,6 +144,11 @@ int run(int argc, char** argv) {
     const fs::path root = findRoot();
     fs::current_path(root);
     o.uiPackage = pathString(root / "data" / "mdyomu.pkb");
+    // 配置版（zip を展開しただけ）は portable.txt を同梱し、状態をこのフォルダの settings/ に置く（ユーザーのフォルダを汚さない）
+    {
+        std::error_code ec;
+        if (fs::exists(root / "portable.txt", ec)) o.prefDir = pathString(root / "settings");
+    }
     // 配布物には MicroTeX（数式）の資源を data/microtex_res に入れる（ビルドしたツリーではビルドのときの場所が既定）
     {
         std::error_code ec;

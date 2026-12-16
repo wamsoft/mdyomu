@@ -1,0 +1,14 @@
+Package: mdyomu
+Version: {version}
+Architecture: {arch}
+Maintainer: wamsoft <https://github.com/wamsoft/mdyomu>
+Installed-Size: {size}
+Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1
+Recommends: libwayland-client0, libxkbcommon0, libx11-6, libxext6, libegl1
+Section: text
+Priority: optional
+Homepage: https://github.com/wamsoft/mdyomu
+Description: Markdown viewer with Japanese typesetting
+ mdyomu typesets Markdown documents with jtypeset (Japanese typesetting,
+ vertical and horizontal writing) and shows them in a desktop window.
+ Page view, spreads, PDF export, table of contents and search.

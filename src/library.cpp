@@ -90,8 +90,18 @@ void Library::save() const {
     j["folder"] = folder_.empty() ? std::string() : pathString(folder_);
     j["tab"] = tab;
     j["settings"] = settings.toJson();
-    std::ofstream out(prefFile_, std::ios::binary | std::ios::trunc);
-    if (out) out << j.dump(2) << "\n";
+    // 書きかけで落ちても前の状態が残るよう、別の名前に書いてから置き換える
+    fs::path tmp = prefFile_;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out << j.dump(2) << "\n";
+        if (!out) return;
+    }
+    std::error_code ec;
+    fs::rename(tmp, prefFile_, ec);
+    if (ec) fs::remove(tmp, ec);
 }
 
 bool Library::setFolder(const fs::path& dir) {
@@ -113,7 +123,8 @@ void Library::scanDir(const fs::path& dir, int depth, std::vector<FileEntry>& ou
         const fs::path p = it->path();
         const std::string name = pathString(p.filename());
         std::error_code e2;
-        if (it->is_directory(e2)) {
+        // シンボリックリンク・ジャンクションのフォルダはたどらない（輪になったり、フォルダの外へ出たりする）
+        if (it->symlink_status(e2).type() == fs::file_type::directory) {
             if (depth + 1 < kMaxDepth && !skipDir(name)) dirs.push_back(FileEntry{name, p, depth, true});
         } else if (isMarkdownFile(p)) {
             files.push_back(FileEntry{name, p, depth, false});

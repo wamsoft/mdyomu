@@ -74,6 +74,6 @@ fontdata:
 ui:
 	sh tools/build_ui.sh $(POCKETJS_DIR)
 
-# 配布物（dist/mdyomu-<版>-<OS>-<arch>.zip / .tar.gz。macOS は mdyomu.app）。先に make fontdata と make build
+# 配布物（配置版とインストーラ版。dist/ に。README の「配布」）。先に make fontdata と make build
 package:
 	python3 tools/package.py $(BUILD_PATH)
