@@ -3,7 +3,7 @@ Version: {version}
 Architecture: {arch}
 Maintainer: wamsoft <https://github.com/wamsoft/mdyomu>
 Installed-Size: {size}
-Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1
+Depends: {depends}
 Recommends: libwayland-client0, libxkbcommon0, libx11-6, libxext6, libegl1
 Section: text
 Priority: optional

@@ -38,6 +38,28 @@ make package       # 配布物を dist/ に（Windows: zip、macOS: mdyomu.app �
   macOS 版は ad-hoc 署名だけで公証していない（初回は右クリック →「開く」）。Windows も署名していない
 - アイコンは `packaging/icon/mdyomu.svg`。直したら `python tools/make_icons.py`（Inkscape と Pillow が要る）で ico / icns / png を作り直してコミットする
 
+## Linux の配布物と glibc
+
+Linux のバイナリは、ビルドに使った glibc より古い環境では動かない。新しいディストリビューションでそのまま作ると、
+算術関数（`acosf`・`sqrtf` など）や `__isoc23_strtol` が新しい symbol version になるためで、コード側では避けられない。
+たとえば Ubuntu 26.04（glibc 2.43）で作ったものは Ubuntu 24.04 でも起動しない。
+
+そこで Linux の配布物は **Debian 11 / glibc 2.31 のコンテナ**で作る。土台は steamdev の `deckbuild-sniper`
+（Valve の Steam Linux Runtime 3.0 "sniper" SDK。cmake・ninja・vcpkg と SDL3 が要る X11 / Wayland の開発
+パッケージが入っている。krkrz_linux と同じもの）に、PocketJS の C SDK 用の bun と Rust を足したもの。
+
+```bash
+# 準備（初回のみ）: steamdev で deckbuild-sniper を作ってから
+make deb-image          # packaging/linux/Dockerfile から mdyomu-build を作る
+make deb                # コンテナでビルドして dist-sniper/ に配置版と .deb
+```
+
+できたものは glibc 2.29 以降・libstdc++6 9 以降で動く（Debian 10 / Ubuntu 20.04 以降）。
+`.deb` の `Depends` は `tools/package.py` が**実行ファイルの記号の版から実測して書く**ので、手元で作ったものも
+CI で作ったものも、常にその成果物の実際の下限が入る（下限を手書きすると、ビルド環境と食い違ったまま配ってしまう）。
+
+手元のツールチェインで作った `dist/` のものは動作確認用。配る前に `dpkg-deb -f ... Depends` で下限を見ること。
+
 ## 安全のための制限
 
 開く文書は信頼できないもの（ダウンロードしたものなど）として扱う。

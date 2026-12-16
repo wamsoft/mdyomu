@@ -4,7 +4,8 @@ SHELL = /bin/bash
 -include local.mk
 
 ifeq ($(VCPKG_ROOT),)
-ifeq ($(filter fontdata ui,$(MAKECMDGOALS)),)
+# deb / deb-image はコンテナの中の vcpkg を使うので、手元の VCPKG_ROOT は要らない
+ifeq ($(filter fontdata ui deb deb-image,$(MAKECMDGOALS)),)
 $(error Variables VCPKG_ROOT not set correctly.)
 endif
 endif
@@ -77,3 +78,12 @@ ui:
 # 配布物（配置版とインストーラ版。dist/ に。README の「配布」）。先に make fontdata と make build
 package:
 	python3 tools/package.py $(BUILD_PATH)
+
+# Linux の配布物を古い glibc 向けに作る（README の「Linux の配布物と glibc」）。
+# 手元のディストリビューションに関係なく、Debian 11 / glibc 2.31 のコンテナで作る。
+# 先に make deb-image（初回のみ）。成果物は dist-sniper/。
+deb-image:
+	docker build -t mdyomu-build packaging/linux
+
+deb:
+	sh packaging/linux/build-in-container.sh

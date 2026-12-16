@@ -257,18 +257,41 @@ def check_macos_minos(exe, plist):
              "（CMAKE_OSX_DEPLOYMENT_TARGET と vcpkg の triplet を見直す）")
 
 
-def check_linux_glibc(exe, control):
-    """実行ファイルが要る glibc が control の libc6 (>= X.Y) より新しければ警告する"""
-    m = re.search(r"libc6 \(>= ([0-9.]+)\)", control)
+# libstdc++ の記号版 → それを載せた GCC（= Debian の libstdc++6 の版）。
+# 新しい GCC で作ったときは一覧の最後より後なので、分かる範囲の最大に留める。
+GLIBCXX_TO_GCC = {
+    "3.4.20": "4.9", "3.4.21": "5", "3.4.22": "6", "3.4.23": "7", "3.4.24": "7.2",
+    "3.4.25": "8", "3.4.26": "9", "3.4.27": "10", "3.4.28": "10", "3.4.29": "11",
+    "3.4.30": "12", "3.4.31": "13", "3.4.32": "13.2", "3.4.33": "14", "3.4.34": "15",
+}
+
+
+def symbol_versions(exe, prefix):
+    """実行ファイルが要る <prefix>_X.Y の版を全部返す（objdump が無ければ空）"""
     tool = shutil.which("objdump") or shutil.which("llvm-objdump")
-    if not m or not tool:
-        return
+    if not tool:
+        return []
     out = subprocess.run([tool, "-T", exe], capture_output=True, text=True).stdout
-    found = re.findall(r"GLIBC_([0-9]+(?:\.[0-9]+)+)", out)
+    return re.findall(prefix + r"_([0-9]+(?:\.[0-9]+)+)", out)
+
+
+def linux_depends(exe):
+    """実行ファイルを調べて Depends に書く下限を決める。
+
+    control に下限を手書きすると、ビルドした環境と食い違ったまま配ってしまう
+    （新しいディストリビューションで作ったものが「古い glibc で動く」と名乗り、
+    apt が入れたあと起動で落ちる。逆に下限が高すぎると入れられない）。
+    記号の版から実測して書き込めば、どこで作っても正しくなる。
+    """
     ver = lambda v: tuple(int(x) for x in v.split("."))
-    if found and max(map(ver, found)) > ver(m.group(1)):
-        warn(f"mdyomu が要る glibc {max(found, key=ver)} が control の libc6 (>= {m.group(1)}) より新しい"
-             "（古いディストリビューションでビルドするか control を直す）")
+    libc = max(symbol_versions(exe, "GLIBC") or ["2.4"], key=ver)
+    deps = [f"libc6 (>= {libc})"]
+
+    cxx = symbol_versions(exe, "GLIBCXX")
+    gcc = GLIBCXX_TO_GCC.get(max(cxx, key=ver)) if cxx else None
+    deps.append(f"libstdc++6 (>= {gcc})" if gcc else "libstdc++6")
+    deps.append("libgcc-s1 (>= 3.0)")
+    return ", ".join(deps)
 
 
 def stage_tree(cache, build, exe, stage, osname, version, kind):
@@ -409,7 +432,7 @@ def installer_linux(cache, build, exe, out_dir, arch, version):
                   if not os.path.islink(os.path.join(d, n))) // 1024
     with open(os.path.join(ROOT, "packaging", "linux", "control"), encoding="utf-8") as f:
         control = f.read().replace("{version}", version).replace("{arch}", debarch).replace("{size}", str(size_kb))
-    check_linux_glibc(exe, control)
+    control = control.replace("{depends}", linux_depends(exe))
     with open(os.path.join(root, "DEBIAN", "control"), "w", encoding="utf-8", newline="\n") as f:
         f.write(control)
     out = root + ".deb"
