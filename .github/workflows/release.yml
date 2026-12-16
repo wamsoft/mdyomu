@@ -46,6 +46,7 @@ jobs:
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+      PYTHONUTF8: "1"          # Windows の CI で Python の入出力を UTF-8 に（日本語の print が cp1252 で落ちる）
     steps:
       - uses: actions/checkout@v4
 
@@ -133,8 +134,16 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
-          f=$(ls "$GITHUB_WORKSPACE"/dist/mdyomu-*.zip "$GITHUB_WORKSPACE"/dist/mdyomu-*.tar.gz 2>/dev/null | head -1)
-          case "$f" in *.zip) unzip -q "$f" ;; *) tar xzf "$f" ;; esac
+          # 配置版は OS で zip か tar.gz のどちらか（ls で無い方を挙げると pipefail で止まるので glob で選ぶ）
+          shopt -s nullglob
+          archives=("$GITHUB_WORKSPACE"/dist/mdyomu-*.zip "$GITHUB_WORKSPACE"/dist/mdyomu-*.tar.gz)
+          f="${archives[0]:?no portable archive in dist/}"
+          echo "archive: $f"
+          # Windows のランナーの bash には unzip が無いので Python で（macOS は実行の権限を残すため unzip）
+          case "$f" in
+            *.zip) if command -v unzip >/dev/null; then unzip -q "$f"; else python -m zipfile -e "$f" .; fi ;;
+            *) tar xzf "$f" ;;
+          esac
           exe=$(find . -type f \( -name mdyomu.exe -o -path '*/MacOS/mdyomu' -o -name mdyomu \) | head -1)
           echo "exe: $exe"
           "$exe" --snapshot "$GITHUB_WORKSPACE/dist/smoke-${{ matrix.preset }}.png" --view 1000x700
