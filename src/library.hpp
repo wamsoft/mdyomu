@@ -1,8 +1,12 @@
 #pragma once
 // フォルダの Markdown の一覧（木）と、最近使ったもの・前回の状態の保存
+#include <atomic>
 #include <filesystem>
+#include <functional>
+#include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -38,15 +42,31 @@ struct Settings {
 
 class Library {
 public:
+    Library() = default;
+    Library(const Library&) = delete;
+    Library& operator=(const Library&) = delete;
+    ~Library();
+
     /// 前回の状態（最近使ったもの・フォルダ・タブ）を読む。prefDir が空なら読まない・書かない（スナップショット）
     void load(const std::filesystem::path& prefDir);
     void save() const;
 
-    /// フォルダを開いて走査する。開けなければ false
+    /// フォルダを開いて、裏で走査を始める（一覧は applyScan で入る）。開けなければ false
     bool setFolder(const std::filesystem::path& dir);
     const std::filesystem::path& folder() const { return folder_; }
-    /// 走査し直す（畳んだフォルダは畳んだまま）。一覧が変わったら true
-    bool rescan();
+    /// 裏で走査し直す（畳んだフォルダは畳んだまま）。走査中なら何もしない
+    void startScan();
+    bool scanning() const { return busy_; }
+    /// 走査が終わるまで待つ（スナップショット）
+    void waitScan();
+    /// 終わった走査の結果を一覧に入れる（メインのスレッドで）。一覧が変わったら true
+    bool applyScan();
+    /// 一覧が上限で打ち切られた（大きなフォルダ）
+    bool truncated() const { return truncated_; }
+    /// 直前の走査にかかった時間（ms。走査し直す間隔を決める）
+    double lastScanMs() const { return lastScanMs_; }
+    /// 走査が終わったときに裏のスレッドから呼ぶ（メインのループを起こす）
+    std::function<void()> onScanDone;
 
     /// 表示する項目（畳んだフォルダの中を除く）
     std::vector<const FileEntry*> visible() const;
@@ -67,11 +87,26 @@ public:
     bool loaded = false;         ///< 前回の状態を読めた（設定の zoom・sidebar を使う）
 
 private:
-    void scanDir(const std::filesystem::path& dir, int depth, std::vector<FileEntry>& out, size_t& budget) const;
+    struct ScanBudget;
+    static void scanDir(const std::filesystem::path& dir, int depth, std::vector<FileEntry>& out, ScanBudget& b);
+    void stopScan();
 
     std::filesystem::path prefFile_;
     std::filesystem::path folder_;
     std::vector<FileEntry> entries_;
+    bool truncated_ = false;
+    double lastScanMs_ = 0.0;
+
+    // 裏の走査（フォルダが大きいと何秒もかかるので、UI のスレッドでは走らせない）
+    std::thread worker_;
+    std::atomic<bool> busy_{false};
+    std::atomic<bool> cancel_{false};
+    std::mutex m_;
+    bool ready_ = false;                 ///< 結果がある（m_ で守る。以下も）
+    std::filesystem::path resFolder_;
+    std::vector<FileEntry> res_;
+    bool resTruncated_ = false;
+    double resMs_ = 0.0;
     std::set<std::filesystem::path> collapsed_;
     std::vector<std::filesystem::path> recents_;
 };

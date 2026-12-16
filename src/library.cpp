@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 
 #include "document.hpp"
@@ -14,7 +15,8 @@ using nlohmann::json;
 namespace {
 
 constexpr int kMaxDepth = 8;           // これより深いフォルダは見ない
-constexpr size_t kMaxEntries = 5000;   // 項目の上限（大きなフォルダを開いても固まらないように）
+constexpr size_t kMaxEntries = 5000;   // 一覧の項目の上限
+constexpr size_t kMaxVisits = 20000;   // 見るフォルダの中身の上限（Markdown の少ない大きなフォルダを全部歩かないように）
 constexpr size_t kMaxRecents = 20;
 
 std::string lower(std::string s) {
@@ -23,7 +25,20 @@ std::string lower(std::string s) {
 }
 
 bool skipDir(const std::string& name) {
-    return name.empty() || name[0] == '.' || name == "node_modules" || name == "build" || name == "__pycache__";
+    if (name.empty() || name[0] == '.' || name[0] == '$') return true;
+    static const char* const kSkip[] = {"node_modules", "build", "__pycache__", "venv", "site-packages",
+                                        // OS とアプリのデータ（ホームフォルダを開いたとき）
+                                        "Library", "AppData", "System Volume Information"};
+    for (const char* s : kSkip) {
+        if (name == s) return true;
+    }
+    // macOS のパッケージ（Finder では 1 つのファイルに見えるフォルダ）
+    const std::string l = lower(name);
+    for (const char* ext : {".app", ".bundle", ".framework", ".photoslibrary", ".musiclibrary", ".xcodeproj", ".xcassets"}) {
+        const size_t n = std::char_traits<char>::length(ext);
+        if (l.size() > n && l.compare(l.size() - n, n, ext) == 0) return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -108,18 +123,35 @@ bool Library::setFolder(const fs::path& dir) {
     std::error_code ec;
     const fs::path abs = fs::weakly_canonical(fs::absolute(dir, ec), ec);
     if (!fs::is_directory(abs, ec)) return false;
+    stopScan();
     if (abs != folder_) collapsed_.clear();
     folder_ = abs;
     entries_.clear();
-    rescan();
+    truncated_ = false;
+    lastScanMs_ = 0.0;
+    startScan();
     return true;
 }
 
-void Library::scanDir(const fs::path& dir, int depth, std::vector<FileEntry>& out, size_t& budget) const {
+struct Library::ScanBudget {
+    size_t entries = kMaxEntries;   ///< 一覧に足せる残り
+    size_t visits = kMaxVisits;     ///< 見てよい残り
+    bool truncated = false;
+    const std::atomic<bool>* cancel = nullptr;
+    bool stop() const { return truncated || cancel->load(); }
+};
+
+void Library::scanDir(const fs::path& dir, int depth, std::vector<FileEntry>& out, ScanBudget& b) {
     std::vector<FileEntry> dirs, files;
     std::error_code ec;
     for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
          it.increment(ec)) {
+        if (b.stop()) return;
+        if (b.visits == 0) {
+            b.truncated = true;
+            break;
+        }
+        --b.visits;
         const fs::path p = it->path();
         const std::string name = pathString(p.filename());
         std::error_code e2;
@@ -134,27 +166,81 @@ void Library::scanDir(const fs::path& dir, int depth, std::vector<FileEntry>& ou
     std::sort(dirs.begin(), dirs.end(), byName);
     std::sort(files.begin(), files.end(), byName);
     // フォルダを先に。Markdown を 1 つも含まないフォルダは出さない
+    // 直下のファイルを先に入れる（大きなフォルダで上限に当たっても、直下は出るように）
+    std::vector<FileEntry> mine;
+    for (FileEntry& f : files) {
+        if (b.entries == 0) {
+            b.truncated = true;
+            break;
+        }
+        mine.push_back(std::move(f));
+        --b.entries;
+    }
+    // フォルダを先に並べる。Markdown を 1 つも含まないフォルダは出さない
     for (FileEntry& d : dirs) {
-        if (budget == 0) return;
+        if (b.stop()) break;
         std::vector<FileEntry> sub;
-        scanDir(d.path, depth + 1, sub, budget);
+        scanDir(d.path, depth + 1, sub, b);
         if (sub.empty()) continue;
+        if (b.entries > 0) --b.entries;
         out.push_back(std::move(d));
-        --budget;
         for (FileEntry& s : sub) out.push_back(std::move(s));
     }
-    for (FileEntry& f : files) {
-        if (budget == 0) return;
-        out.push_back(std::move(f));
-        --budget;
-    }
+    for (FileEntry& f : mine) out.push_back(std::move(f));
 }
 
-bool Library::rescan() {
-    if (folder_.empty()) return false;
+Library::~Library() { stopScan(); }
+
+void Library::stopScan() {
+    cancel_ = true;
+    if (worker_.joinable()) worker_.join();
+    cancel_ = false;
+    busy_ = false;
+    std::lock_guard<std::mutex> lk(m_);
+    ready_ = false;
+}
+
+void Library::startScan() {
+    if (folder_.empty() || busy_) return;
+    if (worker_.joinable()) worker_.join();   // 前の走査（終わっている）
+    busy_ = true;
+    const fs::path dir = folder_;
+    worker_ = std::thread([this, dir] {
+        const auto t0 = std::chrono::steady_clock::now();
+        std::vector<FileEntry> next;
+        ScanBudget b;
+        b.cancel = &cancel_;
+        scanDir(dir, 0, next, b);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (cancel_) return;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            ready_ = true;
+            resFolder_ = dir;
+            res_ = std::move(next);
+            resTruncated_ = b.truncated;
+            resMs_ = ms;
+        }
+        busy_ = false;
+        if (onScanDone) onScanDone();
+    });
+}
+
+void Library::waitScan() {
+    if (worker_.joinable()) worker_.join();
+}
+
+bool Library::applyScan() {
     std::vector<FileEntry> next;
-    size_t budget = kMaxEntries;
-    scanDir(folder_, 0, next, budget);
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!ready_) return false;
+        ready_ = false;
+        if (resFolder_ != folder_) return false;   // 走査の間に別のフォルダを開いた
+        next = std::move(res_);
+        truncated_ = resTruncated_;
+        lastScanMs_ = resMs_;
+    }
     const bool changed = next.size() != entries_.size() ||
                          !std::equal(next.begin(), next.end(), entries_.begin(), [](const FileEntry& a, const FileEntry& b) {
                              return a.path == b.path && a.dir == b.dir;
@@ -202,7 +288,25 @@ json Library::filesJson(const fs::path& current) const {
 }
 
 fs::path Library::firstDocument() const {
-    // 直下の README / index を優先し、無ければ最初のファイル
+    // 直下の README / index を優先し、無ければ最初のファイル。走査がまだなら直下だけを見る（走査を待たない）
+    if (entries_.empty() && !folder_.empty()) {
+        std::vector<fs::path> files;
+        std::error_code ec;
+        size_t n = 0;
+        for (fs::directory_iterator it(folder_, fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end && n < kMaxVisits; it.increment(ec), ++n) {
+            std::error_code e2;
+            if (it->is_regular_file(e2) && isMarkdownFile(it->path())) files.push_back(it->path());
+        }
+        for (const char* want : {"readme.md", "index.md"}) {
+            for (const fs::path& f : files) {
+                if (lower(pathString(f.filename())) == want) return f;
+            }
+        }
+        std::sort(files.begin(), files.end(),
+                  [](const fs::path& a, const fs::path& b) { return lower(pathString(a.filename())) < lower(pathString(b.filename())); });
+        return files.empty() ? fs::path() : files.front();
+    }
     for (const char* want : {"readme.md", "index.md"}) {
         for (const FileEntry& e : entries_) {
             if (!e.dir && e.depth == 0 && lower(e.name) == want) return e.path;

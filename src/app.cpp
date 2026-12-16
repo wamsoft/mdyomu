@@ -36,7 +36,8 @@ constexpr double kAnimateMs = 1000.0;  // 入力や状態が変わったあと U
 constexpr double kPollMs = 1000.0;     // 開いている文書の更新を見る間隔
 constexpr double kScanMs = 3000.0;     // フォルダの一覧を走査し直す間隔
 
-Uint32 g_openEvent = 0;                // 開くダイアログの結果（data1 に new した std::string。code 1 = フォルダ）
+Uint32 g_openEvent = 0;                // 開くダイアログの結果（data1 に new した std::string。code 1 = フォルダ）。
+                                       // code 3 はフォルダの走査が終わった（data1 は無し）
 
 void postOpen(const char* const* files, Sint32 code) {
     if (!files || !files[0]) return;
@@ -183,6 +184,9 @@ private:
     fs::file_time_type docMtime_{};    // 開いている文書の更新時刻
     Clock::time_point lastPoll_ = Clock::now();
     Clock::time_point lastScan_ = Clock::now();
+    bool pendingFirstDoc_ = false;   // フォルダを開いたが直下に文書が無かった（走査が終わったら最初の文書を開く）
+    bool newFolder_ = false;         // 開いたばかりのフォルダ（最初の走査の結果で、打ち切ったことを知らせる）
+    void scanDone();                 // 裏の走査が終わった
     std::string notice_;               // 下の帯に一時的に出す知らせ（「更新を読み直しました」など）
     Clock::time_point noticeUntil_ = Clock::now();
     bool running_ = true;
@@ -318,7 +322,9 @@ void App::openFolder(const std::string& path) {
         updateSize();
     }
     lastScan_ = Clock::now();
-    const fs::path first = lib_.firstDocument();
+    newFolder_ = true;
+    const fs::path first = lib_.firstDocument();   // 走査を待たずに直下から
+    pendingFirstDoc_ = first.empty();
     if (!first.empty()) open(pathString(first));
     lib_.save();
     refreshFiles();
@@ -342,13 +348,31 @@ void App::poll() {
             touch();
         }
     }
-    if (!lib_.folder().empty() && msSince(lastScan_) >= kScanMs) {
+    // フォルダを裏で走査し直す。間隔は前回かかった時間の 20 倍（最短 kScanMs）
+    if (!lib_.folder().empty() && !lib_.scanning() &&
+        msSince(lastScan_) >= std::max(kScanMs, lib_.lastScanMs() * 20.0)) {
         lastScan_ = Clock::now();
-        if (lib_.rescan()) {
-            refreshFiles();
-            touch();
+        lib_.startScan();
+    }
+}
+
+void App::scanDone() {
+    const bool changed = lib_.applyScan();
+    lastScan_ = Clock::now();
+    if (pendingFirstDoc_ && !doc_.view) {
+        pendingFirstDoc_ = false;
+        const fs::path first = lib_.firstDocument();
+        if (!first.empty()) open(pathString(first));
+    }
+    if (newFolder_) {
+        newFolder_ = false;
+        if (lib_.truncated()) {
+            notice_ = T("フォルダが大きいので、一覧は一部だけです", "The folder is large; only part of it is listed");
+            noticeUntil_ = Clock::now() + std::chrono::seconds(4);
         }
     }
+    if (changed) refreshFiles();
+    touch();
 }
 
 void App::relayout(const LoadOptions& next, int kind) {
@@ -908,6 +932,10 @@ void App::frame() {
 void App::handleEvent(const SDL_Event& e) {
     if (e.type == g_openEvent) {
         auto* path = static_cast<std::string*>(e.user.data1);
+        if (e.user.code == 3) {
+            scanDone();
+            return;
+        }
         if (e.user.code == 1) openFolder(*path);
         else if (e.user.code == 2) savePdf(*path);
         else open(*path);
@@ -1211,6 +1239,14 @@ void App::savePdf(std::string path) {
 }
 
 int App::run() {
+    // 裏の走査が終わったらメインのループを起こす（SDL を初期化する前なら何もしない。スナップショットは waitScan で待つ）
+    lib_.onScanDone = [] {
+        if (!g_openEvent) return;
+        SDL_Event e{};
+        e.type = g_openEvent;
+        e.user.code = 3;
+        SDL_PushEvent(&e);
+    };
     const bool snapshot = !opt_.snapshot.empty();
     v_.zoom = opt_.zoom;
     v_.reflow = opt_.reflow;
@@ -1248,9 +1284,15 @@ int App::run() {
     if (!opt_.folder.empty()) {
         lib_.setFolder(fs::u8path(opt_.folder));
         lib_.tab = "files";
+        newFolder_ = true;
+        if (snapshot) {   // スナップショットは一覧が出るまで待つ（毎回同じ絵にする）
+            lib_.waitScan();
+            scanDone();
+        }
         if (opt_.input.empty()) {
             const fs::path first = lib_.firstDocument();
             if (!first.empty()) opt_.input = pathString(first);
+            else pendingFirstDoc_ = true;
         }
     }
     if (!opt_.input.empty()) open(opt_.input);
