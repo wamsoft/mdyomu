@@ -24,7 +24,7 @@ GitHub の Releases から、OS に合った配布物を取ってください。
 - **macOS**: `mdyomu.app` を「アプリケーション」に置きます（.dmg なら開いて落とします）。公証はまだしていないので、
   初回は右クリック →「開く」で起動してください
 - **Linux**: 配置版は tar.gz を展開して `mdyomu` を起動します。.deb は `sudo apt install ./mdyomu_<版>_amd64.deb` で入ります
-  （`/opt/mdyomu` に置き、`/usr/bin/mdyomu` とメニューの項目ができます）
+  （`/opt/mdyomu` に置き、`/usr/bin/mdyomu` とメニューの項目ができます）。glibc 2.29 以降（Debian 10 / Ubuntu 20.04 以降）で動きます
 
 設定（最近使ったもの・表示の設定）は、インストーラ版と macOS では OS の決まった場所（Windows は `%APPDATA%\wamsoft\mdyomu`）に、
 配置版（Windows / Linux）では実行ファイルと同じフォルダの `settings/` に置きます。
@@ -191,6 +191,38 @@ macOS は .dmg、Linux は .deb）。
 - macOS 版は ad-hoc 署名だけで公証していません。Windows も署名していません
 - アイコンは `packaging/icon/mdyomu.svg`。直したら `python tools/make_icons.py`（Inkscape と Pillow が要る）で ico / icns / png を作り直してコミットします
 - README のスクリーンショット（`docs/images/`）は、配置版を展開した `mdyomu --snapshot` で撮っています（手元の設定が写らないように）
+
+### Linux の配布物と glibc
+
+Linux のバイナリは、ビルドに使った glibc より古い環境では動かない。新しいディストリビューションでそのまま作ると、
+算術関数（`acosf`・`sqrtf` など）や `__isoc23_strtol` が新しい symbol version になるためで、コード側では避けられない。
+たとえば Ubuntu 26.04（glibc 2.43）で作ったものは Ubuntu 24.04 でも起動しない。
+
+そこで Linux の配布物は **Debian 11 / glibc 2.31 のコンテナ**で作る（`packaging/linux/Dockerfile`）。土台は
+Valve の Steam Linux Runtime 3.0 "sniper" SDK で、SDL3 が要る X11 / Wayland の開発パッケージが最初から入って
+いる。そこに cmake・vcpkg と、PocketJS の C SDK 用の bun・Rust を足す。krkrz_linux が使う steamdev の
+`deckbuild-sniper` と同じ土台だが、こちらは公開イメージから一枚で組み立てるので steamdev の checkout は要らない。
+
+```bash
+make deb-image          # mdyomu-build を作る（初回のみ。10 分ほど）
+make deb                # コンテナでビルドして dist-sniper/ に配置版と .deb
+```
+
+`deckbuild-sniper` が手元にあるなら、それを土台にすると cmake と vcpkg を入れ直さずに済む:
+
+```bash
+docker build -t mdyomu-build --build-arg BASE_IMAGE=deckbuild-sniper:latest packaging/linux
+```
+
+できたものは glibc 2.29 以降・libstdc++6 9 以降で動く（Debian 10 / Ubuntu 20.04 以降）。
+`.deb` の `Depends` は `tools/package.py` が**実行ファイルの記号の版から実測して書く**ので、手元で作ったものも
+CI で作ったものも、常にその成果物の実際の下限が入る（下限を手書きすると、ビルド環境と食い違ったまま配ってしまう）。
+
+CI の `release` も同じコンテナで作る（`build-linux` ジョブ）。ランナーの OS でビルドすると、そのランナーの glibc
+以降でしか動かないものになり、ランナーが退役するたびに下限が黙って上がってしまうため。できた `.deb` は Debian 11
+に実際に `apt install` して、実行・組版・`apt remove` まで確かめる。
+
+手元のツールチェインで作った `dist/` のもの（`make package`）は動作確認用。配るものは `make deb` で作る。
 
 ## 構造
 
