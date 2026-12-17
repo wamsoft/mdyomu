@@ -196,11 +196,32 @@ int run(int argc, char** argv) {
     return runApp(o);
 }
 
+#ifdef _WIN32
+/// GUI サブシステムの exe はコンソールを持たないので、標準出力・標準エラーを繋ぎ直す。
+/// リダイレクト・パイプで渡されたハンドルがあればそれをそのまま使い（CRT が既に繋いでいる）、
+/// 無いものだけ親のコンソール（cmd・PowerShell から叩いたとき）に繋ぐ。エクスプローラーや
+/// start から起動したときは親にコンソールが無いので何もしない（窓は出ない）
+void attachParentConsole() {
+    auto missing = [](DWORD which) {
+        const HANDLE h = GetStdHandle(which);
+        return h == nullptr || h == INVALID_HANDLE_VALUE || GetFileType(h) == FILE_TYPE_UNKNOWN;
+    };
+    const bool needOut = missing(STD_OUTPUT_HANDLE);
+    const bool needErr = missing(STD_ERROR_HANDLE);
+    if (!needOut && !needErr) return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    FILE* f = nullptr;
+    if (needOut) freopen_s(&f, "CONOUT$", "w", stdout);
+    if (needErr) freopen_s(&f, "CONOUT$", "w", stderr);
+    SetConsoleOutputCP(CP_UTF8);
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
+    attachParentConsole();
 #endif
     try {
         return run(argc, argv);
