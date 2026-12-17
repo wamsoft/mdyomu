@@ -123,7 +123,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 #------------------------------------------------------------------------------
 # mdyomu
 #------------------------------------------------------------------------------
-add_executable(mdyomu
+add_executable(mdyomu WIN32   # Windows は GUI サブシステム（コンソール窓を出さない。出力は main.cpp で親のコンソールへ繋ぐ）
     src/main.cpp
     src/app.cpp
     src/document.cpp
