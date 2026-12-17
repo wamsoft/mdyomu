@@ -217,6 +217,8 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=min
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false   # ビルドの記録を artifact に上げない（release の段で邪魔になる）
 
       # vcpkg のバイナリキャッシュ（コンテナの中からはホストのこのフォルダを /cache で見る）
       - name: vcpkg binary cache
@@ -282,9 +284,12 @@ jobs:
     needs: [build, build-linux]
     runs-on: ubuntu-latest
     steps:
+      # 配布物の artifact（mdyomu-*）だけを取る。docker/build-push-action がビルドの記録（*.dockerbuild）を
+      # artifact に上げるが、これは download-artifact で取れず全体が失敗する（v0.1.0 で起きた）
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: mdyomu-*
           merge-multiple: true
       - name: Draft release
         env:
