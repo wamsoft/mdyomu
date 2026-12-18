@@ -6,7 +6,7 @@
 #
 # 上げるときは make pin（tools/pin_deps.py）で書き換えてコミットする。手で書き換えない。
 #   名前                  リポジトリ                   枝                     コミット
-set(MDYOMU_PIN_TYPESET   "7ef6a963434c2282d3770b1f5236a92cfe280904")   # wamsoft/jtypeset  main
+set(MDYOMU_PIN_TYPESET   "aa4fe857df4f7a448acc7a29a3f751d3468188c9")   # wamsoft/jtypeset  main
 set(MDYOMU_PIN_GLYPHWARE "21dc2afc96cc399959b3e3bf525729a40aa92e6e")   # wamsoft/glyphware master
 set(MDYOMU_PIN_KZPOCKET  "1cc4f979ce5fb8ccc6b2e5f5d7f3f7c9a6490379")   # wamsoft/kzpocket  main
 set(MDYOMU_PIN_POCKETJS  "2b0c29d6f3481d48b8a2f010b870041d00f2b54c")   # wamsoft/pocketjs  krkrz-text-provider
