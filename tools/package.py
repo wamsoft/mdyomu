@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -450,10 +451,20 @@ def installer_macos(cache, build, exe, out_dir, arch, version):
     stage_tree(cache, build, exe, stage, "macos", version, "installer")
     os.symlink("/Applications", os.path.join(stage, "Applications"))
     out = os.path.join(out_dir, stem + ".dmg")
-    if os.path.exists(out):
-        os.remove(out)
-    subprocess.run(["hdiutil", "create", "-volname", "mdyomu", "-srcfolder", stage, "-ov", "-format", "UDZO", out],
-                   check=True)
+    # hdiutil は「Resource busy」でたまに失敗する（作ったばかりのファイルを Spotlight や XProtect が読んでいる間など）。
+    # 間を空けて何度かやり直す
+    args = ["hdiutil", "create", "-volname", "mdyomu", "-srcfolder", stage, "-ov", "-format", "UDZO", out]
+    attempts = 5
+    for i in range(attempts):
+        if os.path.exists(out):
+            os.remove(out)
+        if subprocess.run(args).returncode == 0:
+            return out
+        if i + 1 == attempts:
+            raise subprocess.CalledProcessError(1, args)
+        wait = 10 * (i + 1)
+        warn(f"hdiutil が失敗した。{wait} 秒待ってやり直す（{i + 2}/{attempts} 回目）")
+        time.sleep(wait)
     return out
 
 
