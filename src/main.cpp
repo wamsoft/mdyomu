@@ -44,6 +44,8 @@ const char* kUsage =
     "  -v, --version         版を表示して終わる\n"
     "  --set KEY=VALUE       設定を 1 つ上書きする（front matter と同じキー。複数可）\n"
     "  --zoom Z              拡大率（1 = 96dpi 相当）\n"
+    "  --no-dpi-scale        OS の表示の倍率を使わない（1 論理 px を窓の 1 単位で出す。200% 表示では小さく出る）\n"
+    "  --scale N             表示の倍率を N にする（100% の画面で高解像度の表示を試す）\n"
     "  --fixed               窓の幅で組み直さない（設定の幅で組んで画として拡大する）\n"
     "  --find TEXT           検索して当たりを強調する\n"
     "  --lang LANG           UI の言語: auto / ja / en（既定は設定のまま、初回は OS に従う）\n"
@@ -122,6 +124,11 @@ int run(int argc, char** argv) {
             else if (m == "section") o.load.notes = typeset::page::NotePlacement::Section;
             else if (m == "none") o.load.notes = typeset::page::NotePlacement::None;
             else throw std::runtime_error("--notes needs end, section or none");
+        } else if (a == "--no-dpi-scale") {
+            o.dpiScale = false;
+        } else if (a == "--scale") {
+            o.forceScale = static_cast<float>(std::atof(need("--scale").c_str()));
+            if (!(o.forceScale > 0.0f)) throw std::runtime_error("--scale needs a number > 0");
         } else if (a == "--fixed") {
             o.reflow = false;
         } else if (a == "--find") {

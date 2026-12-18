@@ -58,6 +58,8 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 | `--set KEY=VALUE` | 設定を 1 つ上書きする（front matter と同じキー。複数可） |
 | `--zoom Z` | 拡大率（1 = 96dpi 相当） |
 | `--fixed` | 窓の幅で組み直さない（設定の幅で組んで画として拡大する） |
+| `--no-dpi-scale` | OS の表示の倍率（200% など）を使わない。1 論理 px を窓の 1 単位で出す（高解像度の画面では小さく出る） |
+| `--scale N` | 表示の倍率を N にする（100% の画面で高解像度の表示を試す。文字や画像は N 倍の解像度で描く） |
 | `--find TEXT` | 検索して当たりを強調する |
 | `--lang LANG` | UI の言語: `auto` / `ja` / `en` |
 | `--theme THEME` | 配色: `light` / `sepia` / `dark` |
