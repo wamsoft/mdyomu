@@ -114,7 +114,7 @@ private:
     void shutdown();
 
     // ---- 文書
-    void open(const std::string& path);
+    bool open(const std::string& path);            // 開けなければ false（理由はログに出す）
     void openFolder(const std::string& path);      // フォルダを開いて一覧を出し、最初の文書を開く
     void poll();                                   // 文書の更新を見て読み直す・フォルダを走査し直す
     void refreshFiles();                           // UI へ送るファイルの一覧を作り直す
@@ -290,7 +290,8 @@ void App::shutdown() {
 // ------------------------------------------------------------------------------
 // 文書
 
-void App::open(const std::string& path) {
+bool App::open(const std::string& path) {
+    bool ok = false;
     try {
         if (tiles_) tiles_->idle();
         LoadOptions next = lo_;
@@ -317,11 +318,13 @@ void App::open(const std::string& path) {
         lib_.addRecent(fs::u8path(doc_.path));
         lib_.save();
         refreshFiles();
+        ok = true;
     } catch (const std::exception& ex) {
         logError(std::string("mdyomu: ") + ex.what());
     }
     docDirty_ = true;
     touch();
+    return ok;
 }
 
 void App::openFolder(const std::string& path) {
@@ -1324,7 +1327,8 @@ int App::run() {
             else pendingFirstDoc_ = true;
         }
     }
-    if (!opt_.input.empty()) open(opt_.input);
+    // スナップショットで文書が開けなければ失敗で終わる（スクリプトが終了コードで気づけるように）
+    if (!opt_.input.empty() && !open(opt_.input) && snapshot) return 1;
     refreshFiles();
     if (!opt_.find.empty()) {
         marks_.query = text::utf8ToUtf16(opt_.find);
