@@ -235,9 +235,14 @@ void App::init(bool hidden) {
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
     g_openEvent = SDL_RegisterEvents(1);
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    win_ = SDL_CreateWindow("mdyomu", opt_.viewW, opt_.viewH, flags);
+    // 窓の大きさは窓の座標で渡す。Windows では窓の座標 = 画素なので、論理の大きさに主ディスプレイの倍率を掛ける
+    // （macOS は窓の座標が論理のままで、内容の倍率は 1）
+    float s0 = 1.0f;
+    if (opt_.forceScale > 0.0f) s0 = opt_.forceScale;
+    else if (opt_.dpiScale) s0 = std::max(1.0f, SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()));
+    win_ = SDL_CreateWindow("mdyomu", static_cast<int>(opt_.viewW * s0), static_cast<int>(opt_.viewH * s0), flags);
     if (!win_) throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());
-    SDL_SetWindowMinimumSize(win_, 560, 360);
+    SDL_SetWindowMinimumSize(win_, static_cast<int>(560 * s0), static_cast<int>(360 * s0));
 #if !defined(_WIN32) && !defined(__APPLE__)
     // Linux: 窓のアイコン（Windows は実行ファイルの資源、macOS は .app の icns を OS が使う）。cwd はデータの根
     for (const char* p : {"data/mdyomu.png", "packaging/icon/mdyomu.png"}) {
@@ -674,8 +679,12 @@ void App::updateSize() {
         pixelDensity_ = 1.0f;
     }
     if (pixelDensity_ <= 0.0f) pixelDensity_ = 1.0f;
-    // UI と本文の倍率は表示の倍率（Windows の 200% 表示、macOS の Retina とも。= 画素密度 × 内容の倍率）
-    v_.density = win_ ? SDL_GetWindowDisplayScale(win_) : 1.0f;
+    // UI と本文の倍率は表示の倍率（Windows の 200% 表示、macOS の Retina とも。= 画素密度 × 内容の倍率）。
+    // --no-dpi-scale は画素密度だけ（1 論理 px = 窓の 1 単位）、--scale N は N × 画素密度
+    if (!win_) v_.density = 1.0f;
+    else if (opt_.forceScale > 0.0f) v_.density = opt_.forceScale * pixelDensity_;
+    else if (!opt_.dpiScale) v_.density = pixelDensity_;
+    else v_.density = SDL_GetWindowDisplayScale(win_);
     if (v_.density <= 0.0f) v_.density = 1.0f;
     winW_ = static_cast<int>(std::lround(pw / v_.density));
     winH_ = static_cast<int>(std::lround(ph / v_.density));

@@ -29,6 +29,8 @@ struct AppOptions {
     // 窓を出さずに確かめる（メモリ上の面に描いて PNG にする）
     std::string snapshot;
     int viewW = 1280, viewH = 800;   ///< --snapshot の窓の大きさ（ポイント）
+    bool dpiScale = true;            ///< false（--no-dpi-scale）: OS の表示の倍率を使わない（1 論理 px = 窓の 1 単位）
+    float forceScale = 0.0f;         ///< > 0（--scale N）: OS の倍率の代わりにこの倍率で出す（100% の画面で HiDPI を試す）
     double scroll = 0.0;             ///< --snapshot の表示位置（文書の pt）
 };
 
