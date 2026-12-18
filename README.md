@@ -50,6 +50,17 @@ mdyomu --page --spread novel.md        # ページ表示・見開きで開く
 mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す（--set writing=vertical なども効く）
 ```
 
+> **Windows でスクリプトから使うとき**: Windows 版の mdyomu は窓のアプリ（GUI サブシステム）なので、PowerShell や、
+> 打ち込んで使う cmd は、終わるのを待たずに次へ進みます。出力は画面に出ますが、`$v = mdyomu --version` や `> file` では
+> 受け取れず、終了コード（`$LASTEXITCODE`）も入りません。終わるのを待って結果を使うときは、パイプに通してください。
+>
+> ```powershell
+> mdyomu --export-pdf out.pdf report.md | Out-Null   # 終わるまで待つ。$LASTEXITCODE も入る
+> $v = mdyomu --version | Out-String                  # 出力を受け取る
+> ```
+>
+> cmd では `start "" /wait mdyomu …` で待ちます（バッチファイルの中では、そのままでも待ちます）。macOS・Linux 版は普通のコマンドと同じです。
+
 <details>
 <summary>コマンドラインのオプション</summary>
 
