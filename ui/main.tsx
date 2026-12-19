@@ -382,17 +382,16 @@ function Section(props: { title: string; first?: boolean }) {
 
 /** 本文の設定（書字方向・書体・大きさ・行の高さ）。連続表示とページ表示で別のキーに書く */
 function BodyRows(props: { st: Settings; set: (key: string) => (v: string | number | boolean) => void; doc: string;
-                           keys: { writing: string; font: string; size: string; lineHeight: string }; writingNote?: string;
-                           narrow?: boolean }) {
+                           keys: { writing: string; font: string; size: string; lineHeight: string }; writingNote?: string }) {
   const val = (k: string) => (props.st as any)[k];
   return (
     <>
-      <Row label={tr("書字方向", "Writing direction")} note={props.writingNote} stack={props.narrow}>
+      <Row label={tr("書字方向", "Writing direction")} note={props.writingNote}>
         <Choice options={[{ label: props.doc, value: "auto" }, { label: tr("横書き", "Horizontal"), value: "horizontal" },
                           { label: tr("縦書き", "Vertical"), value: "vertical" }]}
                 value={val(props.keys.writing)} onPick={props.set(props.keys.writing)} />
       </Row>
-      <Row label={tr("本文の書体", "Body font")} stack={props.narrow}>
+      <Row label={tr("本文の書体", "Body font")}>
         <Choice options={[{ label: props.doc, value: "auto" }, { label: tr("明朝", "Serif"), value: "serif" },
                           { label: tr("ゴシック", "Sans"), value: "sans" }]}
                 value={val(props.keys.font)} onPick={props.set(props.keys.font)} />
@@ -431,7 +430,7 @@ function PdfPanel(props: { s: () => State; send: (c: Command) => void }) {
       <Text class="text-xs text-slate-500">{tr("「文書のまま」は front matter の指定（無ければ既定）で組みます",
                                                "\"Document\" uses the front matter (or the default)")}</Text>
       <Section title={tr("本文", "Body text")} />
-      <BodyRows st={st()} set={set} doc={doc()} narrow
+      <BodyRows st={st()} set={set} doc={doc()}
                 keys={{ writing: "pageWriting", font: "pageFont", size: "pageSize", lineHeight: "pageLineHeight" }} />
       <Section title={tr("版面", "Page")} />
       <Row label={tr("判型", "Paper")} stack>
@@ -451,10 +450,10 @@ function PdfPanel(props: { s: () => State; send: (c: Command) => void }) {
         <Stepper value={st().margin} values={[0, 5, 8, 10, 12, 15, 18, 20, 25, 30]} zeroLabel={doc()} unit=" mm"
                  onPick={set("margin")} />
       </Row>
-      <Row label={tr("柱", "Running head")} stack>
+      <Row label={tr("柱", "Running head")}>
         <Choice options={autoOnOff()} value={st().header} onPick={set("header")} />
       </Row>
-      <Row label={tr("ノンブル", "Page numbers")} stack>
+      <Row label={tr("ノンブル", "Page numbers")}>
         <Choice options={autoOnOff()} value={st().folio} onPick={set("folio")} />
       </Row>
       <View class="flex-1" />
