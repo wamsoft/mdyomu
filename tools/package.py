@@ -208,7 +208,7 @@ def copy_licenses(cache, build, dest):
 def copy_data(cache, dest):
     data = os.path.join(ROOT, "data")
     os.makedirs(dest, exist_ok=True)
-    for name in ("mdyomu.pkb", "welcome.md", "welcome.en.md"):
+    for name in ("mdyomu.pkb", "welcome.md", "welcome.en.md", "manual.ja.md", "manual.en.md"):
         shutil.copy2(os.path.join(data, name), os.path.join(dest, name))
     missing = [f for f in FONTS if not os.path.isfile(os.path.join(data, f))]
     if missing:

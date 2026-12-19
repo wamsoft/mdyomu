@@ -18,6 +18,7 @@ struct AppOptions {
     std::string find;            ///< 起動時に検索する文字列
     bool findList = false;       ///< 起動時に検索結果の一覧を出す
     std::vector<std::pair<std::string, std::string>> settings;   ///< 起動時に変える設定（--setting KEY=VALUE。保存しない画面の確認用）
+    std::string panel;           ///< 起動時に出す欄（pdf = PDF の欄、help = 使い方）
     std::string settingsTab;     ///< 起動時に設定のダイアログをこのタブで出す（view / page / text / system。スナップショット用）
     std::string lang;            ///< UI の言語（auto / ja / en。空 = 設定のまま）
     std::string theme;           ///< 配色（light / sepia / dark。空 = 設定のまま）

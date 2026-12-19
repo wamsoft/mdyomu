@@ -34,6 +34,9 @@ type State = {
   lang: string;       // UI の言語（"ja" / "en"）
   theme: string;      // 配色（"light" / "sepia" / "dark"）
   settingsOpen: boolean;
+  pdfOpen: boolean;      // PDF の欄（左）を出している
+  helpOpen: boolean;     // 使い方を出している
+  pdfPanelWidth: number;
   settingsTab: string;   // 設定のタブ（view / page / text / system）
   settingsPath: string;  // 設定ファイル（空 = 保存しない）
   version: string;
@@ -82,6 +85,9 @@ type Command =
   | { type: "reflow" }
   | { type: "settings"; open?: boolean }
   | { type: "settingsTab"; tab: string }
+  | { type: "pdf"; open: boolean }
+  | { type: "pdfSave" }
+  | { type: "help"; open: boolean }
   | { type: "view" }
   | { type: "exportPdf" }
   | { type: "spread" }
@@ -96,7 +102,7 @@ const initial: State = {
   width: 1280, height: 800, top: 40, bottom: 26,
   title: "", zoom: 100, reflow: false, canBack: false, canForward: false,
   sidebar: true, sidebarWidth: 260, toc: [], current: -1, tab: "toc", folder: "", files: [], recent: [],
-  progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false,
+  progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false, pdfOpen: false, helpOpen: false, pdfPanelWidth: 360,
   settingsTab: "view", settingsPath: "", version: "", dpiLocked: false,
   settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false, spreadCover: true,
               pageWriting: "auto", pageFont: "auto", pageSize: 0, pageLineHeight: 0,
@@ -376,16 +382,17 @@ function Section(props: { title: string; first?: boolean }) {
 
 /** 本文の設定（書字方向・書体・大きさ・行の高さ）。連続表示とページ表示で別のキーに書く */
 function BodyRows(props: { st: Settings; set: (key: string) => (v: string | number | boolean) => void; doc: string;
-                           keys: { writing: string; font: string; size: string; lineHeight: string }; writingNote?: string }) {
+                           keys: { writing: string; font: string; size: string; lineHeight: string }; writingNote?: string;
+                           narrow?: boolean }) {
   const val = (k: string) => (props.st as any)[k];
   return (
     <>
-      <Row label={tr("書字方向", "Writing direction")} note={props.writingNote}>
+      <Row label={tr("書字方向", "Writing direction")} note={props.writingNote} stack={props.narrow}>
         <Choice options={[{ label: props.doc, value: "auto" }, { label: tr("横書き", "Horizontal"), value: "horizontal" },
                           { label: tr("縦書き", "Vertical"), value: "vertical" }]}
                 value={val(props.keys.writing)} onPick={props.set(props.keys.writing)} />
       </Row>
-      <Row label={tr("本文の書体", "Body font")}>
+      <Row label={tr("本文の書体", "Body font")} stack={props.narrow}>
         <Choice options={[{ label: props.doc, value: "auto" }, { label: tr("明朝", "Serif"), value: "serif" },
                           { label: tr("ゴシック", "Sans"), value: "sans" }]}
                 value={val(props.keys.font)} onPick={props.set(props.keys.font)} />
@@ -399,6 +406,66 @@ function BodyRows(props: { st: Settings; set: (key: string) => (v: string | numb
                  onPick={props.set(props.keys.lineHeight)} />
       </Row>
     </>
+  );
+}
+
+// ---- PDF の欄（左。ページの設定を見ながら書き出す。kakupad の PDF の画面と同じ作り） ----
+
+function PdfPanel(props: { s: () => State; send: (c: Command) => void }) {
+  const s = props.s;
+  const st = () => s().settings;
+  const set = (key: string) => (value: string | number | boolean) => props.send({ type: "set", key, value });
+  const doc = () => tr("文書のまま", "Document");
+  const autoOnOff = () => [{ label: doc(), value: "auto" }, { label: tr("する", "On"), value: "on" },
+                           { label: tr("しない", "Off"), value: "off" }];
+  return (
+    <View class="flex-col shrink-0 bg-white px-4 pt-3 pb-3 gap-1" style={{ width: s().pdfPanelWidth }}>
+      <View class="flex-row items-center">
+        <Text class="text-lg text-slate-900 font-bold">{tr("PDF 書き出し", "Export PDF")}</Text>
+        <View class="flex-1" />
+        <View class="h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"
+              focusable onPress={() => props.send({ type: "pdf", open: false })}>
+          <Text class="text-sm text-slate-800">{tr("閉じる", "Close")}</Text>
+        </View>
+      </View>
+      <Text class="text-xs text-slate-500">{tr("「文書のまま」は front matter の指定（無ければ既定）で組みます",
+                                               "\"Document\" uses the front matter (or the default)")}</Text>
+      <Section title={tr("本文", "Body text")} />
+      <BodyRows st={st()} set={set} doc={doc()} narrow
+                keys={{ writing: "pageWriting", font: "pageFont", size: "pageSize", lineHeight: "pageLineHeight" }} />
+      <Section title={tr("版面", "Page")} />
+      <Row label={tr("判型", "Paper")} stack>
+        <View class="flex-col gap-1">
+          <Choice options={[{ label: doc(), value: "auto" }, { label: "A4", value: "A4" }, { label: "A5", value: "A5" },
+                            { label: "B5", value: "B5" }]}
+                  value={st().paper} onPick={set("paper")} />
+          <Choice options={[{ label: "B6", value: "B6" }, { label: tr("文庫", "Bunko"), value: "文庫" },
+                            { label: tr("新書", "Shinsho"), value: "新書" }]}
+                  value={st().paper} onPick={set("paper")} />
+        </View>
+      </Row>
+      <Row label={tr("段組", "Columns")}>
+        <Stepper value={st().columns} values={[0, 1, 2, 3]} zeroLabel={doc()} unit={tr(" 段", "")} onPick={set("columns")} />
+      </Row>
+      <Row label={tr("余白", "Margins")}>
+        <Stepper value={st().margin} values={[0, 5, 8, 10, 12, 15, 18, 20, 25, 30]} zeroLabel={doc()} unit=" mm"
+                 onPick={set("margin")} />
+      </Row>
+      <Row label={tr("柱", "Running head")} stack>
+        <Choice options={autoOnOff()} value={st().header} onPick={set("header")} />
+      </Row>
+      <Row label={tr("ノンブル", "Page numbers")} stack>
+        <Choice options={autoOnOff()} value={st().folio} onPick={set("folio")} />
+      </Row>
+      <View class="flex-1" />
+      <Text class="text-sm text-slate-700">{s().pages + tr(" ページ", s().pages === 1 ? " page" : " pages")}</Text>
+      <View class="h-[40] rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
+            focusable onPress={() => props.send({ type: "pdfSave" })}>
+        <Text class="text-base text-white font-bold">{tr("PDF に保存…", "Save PDF…")}</Text>
+      </View>
+      <Text class="text-xs text-slate-500">{tr("設定は「設定」のページのタブと同じです。Esc で閉じる",
+                                               "The same as the Pages tab in Settings. Esc closes")}</Text>
+    </View>
   );
 }
 
@@ -713,10 +780,12 @@ function App() {
     const v = s();
     const all: (BarEntry & { side: "left" | "right"; prio: number })[] = [];
     all.push({ side: "left", prio: 6, key: "reload", label: tr("読み直す", "Reload"), onPress: () => send({ type: "reload" }) });
+    // PDF は kakupad と同じく左に置き、左の欄でページの設定を見ながら書き出す
+    all.push({ side: "left", prio: 1, key: "pdf", label: "PDF", active: v.pdfOpen, onPress: () => send({ type: "pdf", open: !v.pdfOpen }) });
     if (v.canBack) all.push({ side: "left", prio: 1, key: "back", label: tr("← 戻る", "← Back"), onPress: () => send({ type: "back" }) });
     if (v.canForward) all.push({ side: "left", prio: 2, key: "forward", label: tr("進む →", "Forward →"), onPress: () => send({ type: "forward" }) });
     const textVertical = v.text && v.settings.textWriting === "vertical";
-    all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
+    if (!v.pdfOpen) all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
     if (v.text) {
       all.push({ side: "right", prio: 8, key: "textWriting", label: textVertical ? tr("横書き", "Horizontal") : tr("縦書き", "Vertical"),
                  onPress: () => send({ type: "set", key: "textWriting", value: textVertical ? "horizontal" : "vertical" }) });
@@ -726,8 +795,8 @@ function App() {
     if (v.paged) all.push({ side: "right", prio: 5, key: "spread", label: tr("見開き", "Spread"), active: v.spread, onPress: () => send({ type: "spread" }) });
     else all.push({ side: "right", prio: 5, key: "reflow", label: tr("リフロー", "Reflow"), active: v.reflow, onPress: () => send({ type: "reflow" }) });
     all.push({ side: "right", prio: 3, key: "find", label: tr("検索", "Find"), onPress: () => send({ type: "find", open: !v.find.open, clear: false }) });
-    all.push({ side: "right", prio: 7, key: "pdf", label: "PDF", onPress: () => send({ type: "exportPdf" }) });
     all.push({ side: "right", prio: 0, key: "settings", label: tr("設定", "Settings"), onPress: () => send({ type: "settings" }) });
+    all.push({ side: "right", prio: 2, key: "help", label: tr("ヘルプ", "Help"), active: v.helpOpen, onPress: () => send({ type: "help", open: !v.helpOpen }) });
     // 必ず置くもの（☰・開く・拡大の 3 つ）と題名の最小幅を除いた残りに、優先度の順で入れる
     const fixed = 16 + buttonWidth("☰") + buttonWidth(tr("開く", "Open")) + buttonWidth("−") + 56 + buttonWidth("＋") + 5 * BAR_GAP + TITLE_MIN;
     const more = buttonWidth("⋯") + BAR_GAP;
@@ -782,7 +851,10 @@ function App() {
       </View>
       {/* 目次と本文（本文はアプリが描く。当たりを取らないように何も置かない） */}
       <View class="flex-1 flex-row overflow-hidden">
-        <Show when={s().sidebar}>
+        <Show when={s().pdfOpen}>
+          <PdfPanel s={s} send={send} />
+        </Show>
+        <Show when={!s().pdfOpen && s().sidebar}>
           <Sidebar s={s} send={send} />
         </Show>
         <View class="flex-1" />
