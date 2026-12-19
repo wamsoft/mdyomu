@@ -6,14 +6,13 @@
 #
 # 土台は Valve の Steam Linux Runtime 3.0 "sniper" SDK（Debian 11 / glibc 2.31）。
 # SDL3 が要る X11 / Wayland の開発パッケージが最初から入っている。
-# steamdev の deckbuild-sniper と同じ土台なので、krkrz_linux と作り方が揃う。
 #
 #   作る: make deb-image        （= docker build -t mdyomu-build packaging/linux）
 #   使う: make deb              （= packaging/linux/build-in-container.sh）
 #
-# deckbuild-sniper が手元にあるならそれを土台にすると速い（cmake と vcpkg を入れ直さずに済む）:
-#   docker build -t mdyomu-build --build-arg BASE_IMAGE=deckbuild-sniper:latest packaging/linux
-# 下の各段は「既にあれば飛ばす」ので、公開の SDK からでも deckbuild-sniper からでも同じものになる。
+# cmake と vcpkg を入れた sniper のイメージが手元にあるならそれを土台にすると速い:
+#   docker build -t mdyomu-build --build-arg BASE_IMAGE=<手元のイメージ> packaging/linux
+# 下の各段は「既にあれば飛ばす」ので、公開の SDK からでも手元のイメージからでも同じものになる。
 
 ARG BASE_IMAGE=registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
 FROM ${BASE_IMAGE}
@@ -29,7 +28,7 @@ RUN sed -i 's#http://deb.debian.org/debian-security#http://archive.debian.org/de
     && rm -rf /var/lib/apt/lists/*
 
 # CMake を揃える。sniper SDK には 3.25 が入っているが、どの土台から作っても同じ版になるよう、
-# CMAKE_VERSION より古ければ入れ替える（deckbuild-sniper には既に同じものが入っているので飛ばす）
+# CMAKE_VERSION より古ければ入れ替える（既に同じものが入っている土台なら飛ばす）
 ARG CMAKE_VERSION=3.31.7
 RUN have=$(cmake --version 2>/dev/null | head -1 | grep -oE '[0-9]+(\.[0-9]+)+' || echo 0); \
     if [ "$(printf '%s\n%s\n' "$CMAKE_VERSION" "$have" | sort -V | head -1)" != "$CMAKE_VERSION" ]; then \

@@ -5,7 +5,7 @@ Markdown を日本語の組版で読むための、デスクトップ用のビ�
 ブラウザの代わりに、組版ライブラリ [jtypeset](https://github.com/wamsoft/jtypeset) で本文を組みます。約物の詰め・禁則・
 両端揃えといった日本語の組版（JLReq 水準）がかかった状態で読めます。縦書きの文書は横へ送って読め、ページ表示に
 切り替えると、段組・見開きでも読めます。数式（LaTeX）と mermaid の図もそのまま組みます。小説などのテキストファイル（.txt）も、
-ルビ・傍点・青空文庫の注記を読んで縦書きで組みます。
+ルビ・傍点・青空文庫の注記を読んで縦書きで組みます。見ているままの体裁で PDF にも書き出せます。
 
 ![連続表示（横書き）](docs/images/scroll.png)
 
@@ -32,15 +32,18 @@ GitHub の Releases から、OS に合った配布物を取ってください。
 
 ## 使い方
 
-1. 起動して、上の帯の「開く」（Ctrl+O）で Markdown のファイルを選びます。ファイルやフォルダを窓に落としても開けます
+1. 起動して、上の帯の「開く」（Ctrl+O）で Markdown かテキストのファイルを選びます。ファイルやフォルダを窓に落としても開けます
 2. 左の欄の「目次」で見出しへ飛び、「ファイル」で同じフォルダの別の文書に移ります（「フォルダを開く」でフォルダを選ぶと、
    中の Markdown が木で並びます）
 3. 文字の大きさは ＋ / −（Ctrl+ホイール）で変えます。窓の幅に合わせて組み直すかは「リフロー」で切り替えます
 4. 段組で読みたいとき、印刷の体裁を見たいときは「ページ」でページ表示にします。縦置きの判型なら「見開き」もできます
-5. 「PDF」で、ページ表示の設定のまま PDF に書き出せます
+5. 上の帯の左の「PDF」で左に PDF の欄を出し、本文と版面（判型・段組・余白・柱・ノンブル）を選びながらページで見て、
+   「PDF に保存…」で書き出します
+6. 書字方向・書体・文字の大きさなどは「設定」（Ctrl+,）で決めます。連続表示とページ表示で別に選べます
 
 開いている文書のファイルが書き換わると、自動で読み直します（見ている所はそのままです）。エディタで書きながら横で見る、
-という使い方ができます。
+という使い方ができます。機能と操作の説明は、アプリの中の使い方（**F1**、上の帯の「ヘルプ」）にあります。同じものが
+[data/manual.ja.md](data/manual.ja.md)（英語版 [data/manual.en.md](data/manual.en.md)）です。
 
 コマンドラインからも開けます。
 
@@ -89,8 +92,10 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 
 | | |
 |---|---|
-| ![ページ表示・縦書きの見開き](docs/images/vertical-spread.png) | ![mermaid の図](docs/images/mermaid.png) |
-| ページ表示・縦書きの見開き（右から左へ） | mermaid の図（flowchart・sequence など） |
+| ![ページ表示・縦書きの見開き](docs/images/vertical-spread.png) | ![PDF の書き出し](docs/images/pdf-panel.png) |
+| ページ表示・縦書きの見開き（右から左へ） | PDF の書き出し（左の欄で版面を選びながら見る） |
+| ![テキストファイルの縦書き](docs/images/text-vertical.png) | ![mermaid の図](docs/images/mermaid.png) |
+| テキストファイル（Shift_JIS・青空文庫の注記）の縦書き | mermaid の図（flowchart・sequence など） |
 | ![暗い配色と検索](docs/images/dark-find.png) | ![連続表示](docs/images/scroll.png) |
 | 暗い配色と検索（当たりの一覧も出せる） | 連続表示（窓の幅で組み直す） |
 
@@ -118,7 +123,7 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 - 連続表示: ページに分けずに、窓の幅で組み直して流します（リフロー）。決まった幅で組んで画として拡大することもできます。
   縦書きの文書は右から左へ並べ、窓の高さで組み直して横へ送ります（ホイールの下・← で読み進めます）
 - ページ表示: 判型のページを縦に並べます（縦書きは右から左へ並べて横へ送ります）。段組の文書もこのまま読めます。縦置きの判型なら見開きにできます
-  （縦書きは右から左。1 ページ目を単独にするか、1 ページ目から組にするかを選べます）
+  （見開きは縦に並べ、縦書きは右から左。1 ページ目を単独にするか、1 ページ目から組にするかを選べます）
 - 本文の右端と下端にスクロールバー（縦書きは下端で、右が始め）。つまみを引くか、溝を押すと 1 画面ずつ送ります
 - 拡大縮小、配色（明るい・セピア・暗い）、文字の大きさ・行の高さ・本文の書体の設定。UI は日本語と英語
 - 設定（Ctrl+,）は「表示」「ページ」「テキスト（.txt）」「システム」のタブに分かれています。本文の書字方向・書体・大きさ・行の高さは
@@ -131,7 +136,10 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 - 文書内リンクで飛び、戻る・進むもできます。相対パスの Markdown へのリンクはアプリの中で開きます
 - ドラッグで選択して写す（表はタブ区切りで写る）、全選択
 - 検索（日本語は IME で入力。大文字小文字の区別、当たりの一覧）
-- ファイルが書き換わったら自動で読み直します。PDF にも書き出せます
+- ファイルが書き換わったら自動で読み直します
+- PDF の書き出し: 左の欄で本文（書字方向・書体・大きさ・行の高さ）と版面（判型・段組・余白・柱・ノンブル）を選び、
+  組み上がりをページで見ながら書き出します。選んだものは設定の「ページ」のタブと同じです
+- 使い方（F1）をアプリの中で読めます（日本語と英語）
 
 ## 操作
 
@@ -167,29 +175,30 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 
 ## 使っているライブラリ
 
-| ライブラリ | 版 | 用途 | ライセンス |
-|---|---|---|---|
-| [jtypeset](https://github.com/wamsoft/jtypeset) | 7ef6a96 | 組版（Markdown の変換・行分割・ページ組版・PDF） | MIT |
-| [glyphware](https://github.com/wamsoft/glyphware) | 21dc2af | フォント層（FreeType + HarfBuzz の包み、SheenBidi） | MIT |
-| [kzpocket](https://github.com/wamsoft/kzpocket) | 1cc4f97 | UI の実行環境（PocketJS の .pkb を動かす） | MIT |
-| [PocketJS](https://github.com/wamsoft/pocketjs)（fork、`krkrz-text-provider`） | 2b0c29d | UI の記述（Solid + Tailwind 風のクラス）とコンパイラ | MIT |
-| [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | kzpocket に同梱 | UI の JavaScript エンジン | MIT |
-| [SDL3](https://libsdl.org/) | 3.4.8 | 窓・入力・描画（SDL_Renderer） | zlib |
-| [FreeType](https://freetype.org/) | 2.14.3 | フォントの読み込み・ラスタ化 | FTL |
-| [HarfBuzz](https://harfbuzz.github.io/) | 14.2.0 | シェイピング・PDF のサブセット化 | MIT |
-| [SheenBidi](https://github.com/Tehreer/SheenBidi) | glyphware に同梱 | 双方向テキスト（UAX #9） | Apache-2.0 |
-| [libunibreak](https://github.com/adah1972/libunibreak) | 7.0 | 行分割の機会（UAX #14） | zlib |
-| [md4c](https://github.com/mity/md4c) | 0.5.3 | Markdown の解析 | MIT |
-| [Lexilla](https://github.com/ScintillaOrg/lexilla) | 5.6.0 | コードブロックの色付け | Lexilla / Scintilla |
-| [MicroTeX](https://github.com/NanoMichael/MicroTeX) | — | LaTeX 数式 | MIT |
-| [tinyxml2](https://github.com/leethomason/tinyxml2) | 11.0.0 | MicroTeX の数式フォントの定義の読み込み | zlib |
-| [libpng](http://www.libpng.org/pub/png/libpng.html) / [zlib](https://zlib.net/) | 1.6.58 / 1.3.2 | PNG・圧縮 | libpng / zlib |
-| [stb_image](https://github.com/nothings/stb) | 2024-07-29 | 画像の読み込み | MIT / Public Domain |
-| [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | アプリと UI のやりとり・設定 | MIT |
-| [Noto Sans / Serif JP](https://fonts.google.com/noto)、Noto Sans Symbols 2、Noto Color Emoji | — | 同梱のフォント | SIL OFL 1.1 |
+| ライブラリ | 用途 | ライセンス |
+|---|---|---|
+| [jtypeset](https://github.com/wamsoft/jtypeset) | 組版（Markdown の変換・行分割・ページ組版・PDF） | MIT |
+| [glyphware](https://github.com/wamsoft/glyphware) | フォント層（FreeType + HarfBuzz の包み、SheenBidi） | MIT |
+| [kzpocket](https://github.com/wamsoft/kzpocket) | UI の実行環境（PocketJS の .pkb を動かす） | MIT |
+| [PocketJS](https://github.com/wamsoft/pocketjs)（fork、`krkrz-text-provider`） | UI の記述（Solid + Tailwind 風のクラス）とコンパイラ | MIT |
+| [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | UI の JavaScript エンジン | MIT |
+| [SDL3](https://libsdl.org/) | 窓・入力・描画（SDL_Renderer） | zlib |
+| [FreeType](https://freetype.org/) | フォントの読み込み・ラスタ化 | FTL |
+| [HarfBuzz](https://harfbuzz.github.io/) | シェイピング・PDF のサブセット化 | MIT |
+| [SheenBidi](https://github.com/Tehreer/SheenBidi) | 双方向テキスト（UAX #9） | Apache-2.0 |
+| [libunibreak](https://github.com/adah1972/libunibreak) | 行分割の機会（UAX #14） | zlib |
+| [md4c](https://github.com/mity/md4c) | Markdown の解析 | MIT |
+| [Lexilla](https://github.com/ScintillaOrg/lexilla) | コードブロックの色付け | Lexilla / Scintilla |
+| [MicroTeX](https://github.com/NanoMichael/MicroTeX) | LaTeX 数式 | MIT |
+| [tinyxml2](https://github.com/leethomason/tinyxml2) | MicroTeX の数式フォントの定義の読み込み | zlib |
+| [libpng](http://www.libpng.org/pub/png/libpng.html) / [zlib](https://zlib.net/) | PNG・圧縮 | libpng / zlib |
+| [stb_image](https://github.com/nothings/stb) | 画像の読み込み | MIT / Public Domain |
+| [nlohmann/json](https://github.com/nlohmann/json) | アプリと UI のやりとり・設定 | MIT |
+| [Noto Sans / Serif JP](https://fonts.google.com/noto)、Noto Sans Symbols 2、Noto Color Emoji | 同梱のフォント | SIL OFL 1.1 |
 
-版は 2026-12 の時点のものです（vcpkg の baseline と、`cmake/pins.cmake` で固定したコミット）。配布物には各ライブラリとフォントの
-使用許諾を `licenses/` に同梱しています（一覧は `licenses/THIRD-PARTY.txt`）。
+使っている版は、wamsoft のもの（jtypeset・glyphware・kzpocket・PocketJS）は `cmake/pins.cmake` で固定したコミット、
+ほかは `vcpkg.json` の baseline のものです。配布物には各ライブラリとフォントの使用許諾を `licenses/` に同梱しています
+（一覧は `licenses/THIRD-PARTY.txt`）。
 
 ---
 
@@ -238,19 +247,18 @@ Linux のバイナリは、ビルドに使った glibc より古い環境では�
 たとえば Ubuntu 26.04（glibc 2.43）で作ったものは Ubuntu 24.04 でも起動しません。
 
 そこで Linux の配布物は **Debian 11 / glibc 2.31 のコンテナ**で作ります（`packaging/linux/Dockerfile`）。土台は
-Valve の Steam Linux Runtime 3.0 "sniper" SDK で、SDL3 が要る X11 / Wayland の開発パッケージが最初から入って
-います。そこに cmake・vcpkg と、PocketJS の C SDK 用の bun・Rust を足します。krkrz_linux が使う steamdev の
-`deckbuild-sniper` と同じ土台ですが、こちらは公開イメージから一枚で組み立てるので steamdev の checkout は要りません。
+Valve の Steam Linux Runtime 3.0 "sniper" SDK の公開イメージで、SDL3 が要る X11 / Wayland の開発パッケージが最初から
+入っています。そこに cmake・vcpkg と、PocketJS の C SDK 用の bun・Rust を足します。
 
 ```bash
 make deb-image          # mdyomu-build を作る（初回のみ。10 分ほど）
 make deb                # コンテナでビルドして dist-sniper/ に配置版と .deb
 ```
 
-`deckbuild-sniper` が手元にあるなら、それを土台にすると cmake と vcpkg を入れ直さずに済みます。
+cmake と vcpkg を入れた sniper のイメージが手元にあるなら、それを土台にすると入れ直さずに済みます。
 
 ```bash
-docker build -t mdyomu-build --build-arg BASE_IMAGE=deckbuild-sniper:latest packaging/linux
+docker build -t mdyomu-build --build-arg BASE_IMAGE=<手元のイメージ> packaging/linux
 ```
 
 できたものは glibc 2.29 以降・libstdc++6 9 以降で動きます（Debian 10 / Ubuntu 20.04 以降）。
@@ -271,12 +279,14 @@ src/app.*           窓とメインループ。本文（タイル）を帯の間
 src/document.*      文書: Markdown を jtypeset の typeset_md で Flow にし、連続モードで組み、索引を作る。幅を変えての組み直し
 src/tiles.hpp       本文の表示位置とタイル（横幅いっぱい × 512px の帯。ワーカースレッドで見えている所と上下を先に描く）
 src/marks.*         選択範囲と検索の当たりの強調（タイルは汚さず、組み立てた画面に掛け合わせる）
-src/library.*       フォルダの Markdown の一覧（裏のスレッドで走査）、最近使ったもの、前回の状態
+src/library.*       フォルダの Markdown とテキストの一覧（裏のスレッドで走査）、最近使ったもの、設定と前回の状態
 src/ui_layer.*      まわりの UI: PocketJS の .pkb を kzpocket の PocketView で動かす
 src/sdl_mesh2d.*    kzpocket が UI を描く 2D メッシュの関数表を SDL_Renderer で実装
-ui/main.tsx         UI（上下の帯・左の欄・検索欄・設定）。make ui で data/mdyomu.pkb にコンパイル
+ui/main.tsx         UI（上下の帯・左の欄・検索欄・設定・PDF の欄）。make ui で data/mdyomu.pkb にコンパイル
 host/               UI とアプリの約束（pocket.host.json）
-tools/              package.py（配布物）、make_icons.py（アイコン）、build_ui.sh（UI のコンパイル）
+data/               mdyomu.pkb・ようこそ・使い方（manual.*.md）（フォントは make fontdata で取る）
+tools/              package.py（配布物）、pin_deps.py（依存の固定）、make_icons.py（アイコン）、build_ui.sh（UI のコンパイル）
+packaging/          各 OS の配布物の材料
 ```
 
 ## 実装のポイント
@@ -290,7 +300,8 @@ tools/              package.py（配布物）、make_icons.py（アイコン）�
   見えている行だけをワーカースレッドでタイルに描きます（縦書きは列のタイル）。タイルの切り方によらず同じ絵になるように、ブロックの原点を整数ピクセルに置きます
 - **幅を変えたときの組み直し**: シェイピングの結果をキャッシュして行分割からやり直し、さらに見えている所のブロックだけを先に
   組み直して見せます（残りは後から）。組み直しの前後で同じ行が同じ位置に来るよう、位置を控えて戻します
-- **ページ表示**: 同じ Flow を判型のページに組み（縦書き・段組もそのまま）、ページの絵を並べます。PDF の書き出しも同じ結果から
+- **ページ表示**: 同じ Flow を判型のページに組み（縦書き・段組もそのまま）、ページの絵を並べます。縦書きの単ページは
+  ページを 1 ブロックとする縦組みの連続文書にして、連続表示の縦書きと同じ仕組みで横へ送ります。PDF の書き出しも同じ結果から
 - **信頼できない文書**: 上の「安全のための制限」の通り。制限の中身は jtypeset の `md::Safety` と、アプリ側のリンクの扱い
 
 設計の経緯・段階・進捗は [検討.md](検討.md) にあります。
