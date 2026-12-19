@@ -34,6 +34,13 @@ type State = {
   lang: string;       // UI の言語（"ja" / "en"）
   theme: string;      // 配色（"light" / "sepia" / "dark"）
   settingsOpen: boolean;
+  pdfOpen: boolean;      // PDF の欄（左）を出している
+  helpOpen: boolean;     // 使い方を出している
+  pdfPanelWidth: number;
+  settingsTab: string;   // 設定のタブ（view / page / text / system）
+  settingsPath: string;  // 設定ファイル（空 = 保存しない）
+  version: string;
+  dpiLocked: boolean;    // OS の倍率の設定を起動オプションが決めている
   settings: Settings;
   find: Find;         // 検索欄（文字はアプリが受けて送ってくる）
   paged: boolean;     // ページ単位で表示している
@@ -56,7 +63,11 @@ type Find = {
 type Settings = {
   lang: string; theme: string; font: string; size: number; lineHeight: number;
   view: string; writing: string; paper: string; spread: boolean; spreadCover: boolean;
+  pageWriting: string; pageFont: string; pageSize: number; pageLineHeight: number;
+  margin: number; columns: number; header: string; folio: string;
   textFormat: string; textWriting: string;
+  autoEnglish: boolean; verticalQuotes: boolean; tcyDigits: number; uprightCapitals: number;
+  dpiScale: boolean;
 };
 
 type Command =
@@ -73,6 +84,10 @@ type Command =
   | { type: "zoom"; step: number }   // +1 / -1、0 で 100%
   | { type: "reflow" }
   | { type: "settings"; open?: boolean }
+  | { type: "settingsTab"; tab: string }
+  | { type: "pdf"; open: boolean }
+  | { type: "pdfSave" }
+  | { type: "help"; open: boolean }
   | { type: "view" }
   | { type: "exportPdf" }
   | { type: "spread" }
@@ -81,15 +96,19 @@ type Command =
   | { type: "findHit"; index: number }
   | { type: "findList" }
   | { type: "findCase" }
-  | { type: "set"; key: string; value: string | number };
+  | { type: "set"; key: string; value: string | number | boolean };
 
 const initial: State = {
   width: 1280, height: 800, top: 40, bottom: 26,
   title: "", zoom: 100, reflow: false, canBack: false, canForward: false,
   sidebar: true, sidebarWidth: 260, toc: [], current: -1, tab: "toc", folder: "", files: [], recent: [],
-  progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false,
+  progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false, pdfOpen: false, helpOpen: false, pdfPanelWidth: 360,
+  settingsTab: "view", settingsPath: "", version: "", dpiLocked: false,
   settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false, spreadCover: true,
-              textFormat: "text", textWriting: "vertical" },
+              pageWriting: "auto", pageFont: "auto", pageSize: 0, pageLineHeight: 0,
+              margin: 0, columns: 0, header: "auto", folio: "auto",
+              textFormat: "text", textWriting: "vertical",
+              autoEnglish: true, verticalQuotes: true, tcyDigits: 2, uprightCapitals: 0, dpiScale: true },
   find: { open: false, query: "", preedit: "", count: 0, current: -1, list: false, items: [], ignoreCase: true },
   paged: false, page: 0, pages: 0, pageLast: 0, spread: false, spreadActive: false,
   text: false, encoding: "", textEncoding: "auto",
@@ -286,124 +305,358 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
   );
 }
 
-// 設定の 1 項目: 見出しと、選ぶボタンの列
-function Choice(props: {
-  label: string;
-  options: { label: string; value: string | number }[];
-  value: string | number;
-  onPick: (v: string | number) => void;
-}) {
+// ---- 設定（kakupad の設定と同じ作り: タブ・見出し・1 行 1 項目） ----
+
+/** 設定の 1 項目: 名前と説明、右に操作。stack なら操作を名前の下に置く（選ぶものが多いとき） */
+function Row(props: { label: string; note?: string; stack?: boolean; children: any }) {
   return (
-    <View class="flex-col gap-1">
-      <Text class="text-sm text-slate-600">{props.label}</Text>
-      <View class="flex-row gap-1">
-        <For each={props.options}>
-          {(o) => (
-            <View
-              class={o.value === props.value
-                ? "h-[30] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500"
-                : "h-[30] px-3 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"}
-              focusable
-              onPress={() => props.onPick(o.value)}
-            >
-              <Text class={o.value === props.value ? "text-sm text-white" : "text-sm text-slate-800"}>{o.label}</Text>
-            </View>
-          )}
-        </For>
+    <View class={props.stack ? "flex-col gap-1 min-h-[36]" : "flex-row items-center gap-3 min-h-[36]"}>
+      <View class={props.stack ? "flex-col" : "flex-1 flex-col"}>
+        <Text class="text-sm text-slate-800">{props.label}</Text>
+        <Show when={props.note}>
+          <Text class="text-xs text-slate-500">{props.note}</Text>
+        </Show>
+      </View>
+      {props.children}
+    </View>
+  );
+}
+
+/** いくつかの値から 1 つ選ぶ */
+function Choice<T>(props: { options: { label: string; value: T }[]; value: T; enabled?: boolean; onPick: (v: T) => void }) {
+  return (
+    <View class="flex-row gap-1 shrink-0">
+      <For each={props.options}>
+        {(o) => (
+          <View
+            class={props.enabled === false
+              ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-100"
+              : o.value === props.value
+                ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500"
+                : "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"}
+            focusable
+            onPress={() => { if (props.enabled !== false) props.onPick(o.value); }}
+          >
+            <Text class={props.enabled === false ? "text-sm text-slate-400"
+                         : o.value === props.value ? "text-sm text-white" : "text-sm text-slate-800"}>{o.label}</Text>
+          </View>
+        )}
+      </For>
+    </View>
+  );
+}
+
+/** 数を − / + で選ぶ。values の並びを 1 つずつ進む（今の値が並びに無ければ近いものから）。0 は zeroLabel で出す */
+function Stepper(props: { value: number; values: number[]; zeroLabel?: string; unit?: string; decimals?: number;
+                          onPick: (v: number) => void }) {
+  const num = () => (props.decimals ? props.value.toFixed(props.decimals) : String(props.value));
+  const text = () => (props.value === 0 && props.zeroLabel ? props.zeroLabel : num() + (props.unit ?? ""));
+  const step = (d: number) => {
+    const vs = props.values;
+    let i = vs.findIndex((v) => v >= props.value - 1e-6);
+    if (i < 0) i = vs.length - 1;
+    else if (d > 0 && vs[i] > props.value + 1e-6) i -= 1;   // 並びの間にある値は、上は次の、下は前の値へ
+    const j = Math.min(Math.max(0, i + d), vs.length - 1);
+    if (vs[j] !== props.value) props.onPick(vs[j]);
+  };
+  return (
+    <View class="flex-row items-center gap-1 shrink-0">
+      <View class="h-[28] w-[32] rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"
+            focusable onPress={() => step(-1)}>
+        <Text class="text-sm text-slate-800">−</Text>
+      </View>
+      <View class="h-[28] w-[84] items-center justify-center">
+        <Text class="text-sm text-slate-900">{text()}</Text>
+      </View>
+      <View class="h-[28] w-[32] rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"
+            focusable onPress={() => step(1)}>
+        <Text class="text-sm text-slate-800">+</Text>
       </View>
     </View>
   );
 }
 
-const PANEL_W = 600;
-const PANEL_H = 670;
-const TEXT_H = 210;   // .txt を開いているときに足す項目の高さ
+function Section(props: { title: string; first?: boolean }) {
+  return <Text class={props.first ? "text-xs text-slate-500 font-bold" : "text-xs text-slate-500 font-bold mt-3"}>{props.title}</Text>;
+}
+
+/** 本文の設定（書字方向・書体・大きさ・行の高さ）。連続表示とページ表示で別のキーに書く */
+function BodyRows(props: { st: Settings; set: (key: string) => (v: string | number | boolean) => void; doc: string;
+                           keys: { writing: string; font: string; size: string; lineHeight: string }; writingNote?: string;
+                           narrow?: boolean }) {
+  const val = (k: string) => (props.st as any)[k];
+  return (
+    <>
+      <Row label={tr("書字方向", "Writing direction")} note={props.writingNote} stack={props.narrow}>
+        <Choice options={[{ label: props.doc, value: "auto" }, { label: tr("横書き", "Horizontal"), value: "horizontal" },
+                          { label: tr("縦書き", "Vertical"), value: "vertical" }]}
+                value={val(props.keys.writing)} onPick={props.set(props.keys.writing)} />
+      </Row>
+      <Row label={tr("本文の書体", "Body font")} stack={props.narrow}>
+        <Choice options={[{ label: props.doc, value: "auto" }, { label: tr("明朝", "Serif"), value: "serif" },
+                          { label: tr("ゴシック", "Sans"), value: "sans" }]}
+                value={val(props.keys.font)} onPick={props.set(props.keys.font)} />
+      </Row>
+      <Row label={tr("文字の大きさ", "Font size")}>
+        <Stepper value={val(props.keys.size)} values={[0, 8, 9, 10, 10.5, 11, 12, 13, 14, 16, 18, 20, 24]} zeroLabel={props.doc}
+                 unit=" pt" onPick={props.set(props.keys.size)} />
+      </Row>
+      <Row label={tr("行の高さ", "Line height")} note={tr("文字の大きさに対する倍率", "Times the font size")}>
+        <Stepper value={val(props.keys.lineHeight)} values={[0, 1.25, 1.5, 1.75, 2, 2.25, 2.5]} zeroLabel={props.doc} decimals={2}
+                 onPick={props.set(props.keys.lineHeight)} />
+      </Row>
+    </>
+  );
+}
+
+// ---- PDF の欄（左。ページの設定を見ながら書き出す。kakupad の PDF の画面と同じ作り） ----
+
+function PdfPanel(props: { s: () => State; send: (c: Command) => void }) {
+  const s = props.s;
+  const st = () => s().settings;
+  const set = (key: string) => (value: string | number | boolean) => props.send({ type: "set", key, value });
+  const doc = () => tr("文書のまま", "Document");
+  const autoOnOff = () => [{ label: doc(), value: "auto" }, { label: tr("する", "On"), value: "on" },
+                           { label: tr("しない", "Off"), value: "off" }];
+  return (
+    <View class="flex-col shrink-0 bg-white px-4 pt-3 pb-3 gap-1" style={{ width: s().pdfPanelWidth }}>
+      <View class="flex-row items-center">
+        <Text class="text-lg text-slate-900 font-bold">{tr("PDF 書き出し", "Export PDF")}</Text>
+        <View class="flex-1" />
+        <View class="h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"
+              focusable onPress={() => props.send({ type: "pdf", open: false })}>
+          <Text class="text-sm text-slate-800">{tr("閉じる", "Close")}</Text>
+        </View>
+      </View>
+      <Text class="text-xs text-slate-500">{tr("「文書のまま」は front matter の指定（無ければ既定）で組みます",
+                                               "\"Document\" uses the front matter (or the default)")}</Text>
+      <Section title={tr("本文", "Body text")} />
+      <BodyRows st={st()} set={set} doc={doc()} narrow
+                keys={{ writing: "pageWriting", font: "pageFont", size: "pageSize", lineHeight: "pageLineHeight" }} />
+      <Section title={tr("版面", "Page")} />
+      <Row label={tr("判型", "Paper")} stack>
+        <View class="flex-col gap-1">
+          <Choice options={[{ label: doc(), value: "auto" }, { label: "A4", value: "A4" }, { label: "A5", value: "A5" },
+                            { label: "B5", value: "B5" }]}
+                  value={st().paper} onPick={set("paper")} />
+          <Choice options={[{ label: "B6", value: "B6" }, { label: tr("文庫", "Bunko"), value: "文庫" },
+                            { label: tr("新書", "Shinsho"), value: "新書" }]}
+                  value={st().paper} onPick={set("paper")} />
+        </View>
+      </Row>
+      <Row label={tr("段組", "Columns")}>
+        <Stepper value={st().columns} values={[0, 1, 2, 3]} zeroLabel={doc()} unit={tr(" 段", "")} onPick={set("columns")} />
+      </Row>
+      <Row label={tr("余白", "Margins")}>
+        <Stepper value={st().margin} values={[0, 5, 8, 10, 12, 15, 18, 20, 25, 30]} zeroLabel={doc()} unit=" mm"
+                 onPick={set("margin")} />
+      </Row>
+      <Row label={tr("柱", "Running head")} stack>
+        <Choice options={autoOnOff()} value={st().header} onPick={set("header")} />
+      </Row>
+      <Row label={tr("ノンブル", "Page numbers")} stack>
+        <Choice options={autoOnOff()} value={st().folio} onPick={set("folio")} />
+      </Row>
+      <View class="flex-1" />
+      <Text class="text-sm text-slate-700">{s().pages + tr(" ページ", s().pages === 1 ? " page" : " pages")}</Text>
+      <View class="h-[40] rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
+            focusable onPress={() => props.send({ type: "pdfSave" })}>
+        <Text class="text-base text-white font-bold">{tr("PDF に保存…", "Save PDF…")}</Text>
+      </View>
+      <Text class="text-xs text-slate-500">{tr("設定は「設定」のページのタブと同じです。Esc で閉じる",
+                                               "The same as the Pages tab in Settings. Esc closes")}</Text>
+    </View>
+  );
+}
+
+const PANEL_W = 640;
+const PANEL_H = 720;
+const SETTINGS_TABS = () => [{ key: "view", label: tr("表示", "View") }, { key: "page", label: tr("ページ", "Pages") },
+                             { key: "text", label: tr("テキスト（.txt）", "Text (.txt)") },
+                             { key: "system", label: tr("システム", "System") }];
 
 function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
   const s = props.s;
-  const set = (key: string) => (value: string | number) => props.send({ type: "set", key, value });
+  const st = () => s().settings;
+  const tab = () => s().settingsTab;
+  const set = (key: string) => (value: string | number | boolean) => props.send({ type: "set", key, value });
+  const close = () => props.send({ type: "settings", open: false });
   const doc = () => tr("文書のまま", "Document");
-  // 窓が低ければダイアログを窓に収め、中身をホイールでスクロールする
-  const fullH = () => PANEL_H + (s().text ? TEXT_H : 0);
-  const panelH = () => Math.min(fullH(), s().height - 16);
+  const yesNo = () => [{ label: tr("する", "On"), value: true }, { label: tr("しない", "Off"), value: false }];
+  const autoOnOff = () => [{ label: doc(), value: "auto" }, { label: tr("する", "On"), value: "on" },
+                           { label: tr("しない", "Off"), value: "off" }];
+  const off = () => tr("しない", "Off");
+  // 窓が低ければダイアログを窓に収め、タブの下をホイールでスクロールする
+  const panelH = () => Math.min(PANEL_H, s().height - 16);
   const [scroll, setScroll] = createSignal(0);
-  const maxScroll = () => Math.max(0, fullH() - panelH());
+  const maxScroll = () => Math.max(0, PANEL_H - panelH());
   onScroll((e) => {
     if (!s().settingsOpen) return false;
     setScroll(Math.min(Math.max(0, scroll() + e.dy), maxScroll()));
     return true;
   });
   createEffect(() => setScroll(Math.min(scroll(), maxScroll())));
+  createEffect(() => { tab(); setScroll(0); });
+  const width = () => Math.min(PANEL_W, s().width - 16);
   return (
     <View class="absolute left-0 top-0" style={{ width: s().width, height: s().height }}>
       {/* 外を押すと閉じる */}
-      <View
-        class="absolute left-0 top-0 bg-slate-900"
-        style={{ width: s().width, height: s().height, opacity: 0.35 }}
-        onPress={() => props.send({ type: "settings", open: false })}
-      />
+      <View class="absolute left-0 top-0 bg-slate-900" style={{ width: s().width, height: s().height, opacity: 0.35 }}
+            onPress={close} />
       <View
         class="absolute flex-col rounded-lg bg-white overflow-hidden"
         style={{
-          width: Math.min(PANEL_W, s().width - 16), height: panelH(),
+          width: width(), height: panelH(),
           insetL: Math.max(8, (s().width - PANEL_W) / 2), insetT: Math.max(8, (s().height - panelH()) / 2),
         }}
       >
-      <View class="flex-col gap-3 p-5" style={{ marginT: -scroll() }}>
-        <View class="flex-row items-center">
-          <Text class="text-lg text-slate-900 font-bold">{tr("設定", "Settings")}</Text>
-          <View class="flex-1" />
-          <View
-            class="h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700"
-            focusable
-            onPress={() => props.send({ type: "settings", open: false })}
-          >
-            <Text class="text-sm text-white">{tr("閉じる", "Close")}</Text>
+        {/* 題とタブ */}
+        <View class="flex-col shrink-0 px-5 pt-4 bg-slate-100">
+          <View class="flex-row items-center">
+            <Text class="text-lg text-slate-900 font-bold">{tr("設定", "Settings")}</Text>
+            <View class="flex-1" />
+            <View class="h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700"
+                  focusable onPress={close}>
+              <Text class="text-sm text-white">{tr("閉じる", "Close")}</Text>
+            </View>
+          </View>
+          <View class="flex-row gap-1 mt-3 pb-2">
+            <For each={SETTINGS_TABS()}>
+              {(t) => (
+                <View
+                  class={t.key === tab()
+                    ? "h-[34] px-4 shrink-0 rounded-md items-center justify-center bg-white"
+                    : "h-[34] px-4 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"}
+                  focusable
+                  onPress={() => props.send({ type: "settingsTab", tab: t.key })}
+                >
+                  <Text class={t.key === tab() ? "text-sm text-sky-700 font-bold" : "text-sm text-slate-600"}>{t.label}</Text>
+                </View>
+              )}
+            </For>
           </View>
         </View>
-        <Show when={s().text}>
-          <Choice label={tr("テキストの読み方（.txt）", "Text files (.txt)")} value={s().settings.textFormat} onPick={set("textFormat")}
-                  options={[{ label: tr("ルビ・傍点などを読む", "Read ruby and marks"), value: "text" },
-                            { label: tr("プレーンテキスト", "Plain text"), value: "plain" }]} />
-          <Choice label={tr("テキストの書字方向（.txt）", "Text direction (.txt)")} value={s().settings.textWriting} onPick={set("textWriting")}
-                  options={[{ label: tr("縦書き", "Vertical"), value: "vertical" },
-                            { label: tr("横書き", "Horizontal"), value: "horizontal" }]} />
-          <Choice label={tr("この文書の文字コード", "Encoding of this file") + (s().encoding ? ` — ${s().encoding}` : "")}
-                  value={s().textEncoding} onPick={set("textEncoding")}
-                  options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "UTF-8", value: "utf-8" },
-                            { label: "Shift_JIS", value: "shift_jis" }, { label: "UTF-16 LE", value: "utf-16le" },
-                            { label: "UTF-16 BE", value: "utf-16be" }]} />
-        </Show>
-        <Choice label={tr("表示", "View")} value={s().settings.view} onPick={set("view")}
-                options={[{ label: tr("連続（窓の幅で組む）", "Scroll (fit to window)"), value: "scroll" },
-                          { label: tr("ページ", "Pages"), value: "page" }]} />
-        <Choice label={tr("書字方向", "Writing direction")} value={s().settings.writing} onPick={set("writing")}
-                options={[{ label: doc(), value: "auto" }, { label: tr("横書き", "Horizontal"), value: "horizontal" },
-                          { label: tr("縦書き", "Vertical"), value: "vertical" }]} />
-        <Choice label={tr("判型（ページ表示）", "Paper size (pages)")} value={s().settings.paper} onPick={set("paper")}
-                options={[{ label: doc(), value: "auto" }, { label: "A4", value: "A4" }, { label: "A5", value: "A5" },
-                          { label: "B6", value: "B6" }, { label: tr("文庫", "Bunko"), value: "文庫" }]} />
-        <Choice label={tr("ページの並べ方（縦置きの判型）", "Page layout (portrait paper)")}
-                value={!s().settings.spread ? "single" : s().settings.spreadCover ? "cover" : "pair"} onPick={set("spread")}
-                options={[{ label: tr("1 ページ", "Single"), value: "single" },
-                          { label: tr("見開き（1 ページ目は単独）", "Spread (cover page)"), value: "cover" },
-                          { label: tr("見開き（1 ページ目から）", "Spread (from page 1)"), value: "pair" }]} />
-        <Choice label={tr("言語", "Language")} value={s().settings.lang} onPick={set("lang")}
-                options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "日本語", value: "ja" }, { label: "English", value: "en" }]} />
-        <Choice label={tr("配色", "Theme")} value={s().settings.theme} onPick={set("theme")}
-                options={[{ label: tr("明るい", "Light"), value: "light" }, { label: tr("セピア", "Sepia"), value: "sepia" },
-                          { label: tr("暗い", "Dark"), value: "dark" }]} />
-        <Choice label={tr("文字の大きさ（pt）", "Text size (pt)")} value={s().settings.size} onPick={set("size")}
-                options={[{ label: doc(), value: 0 }, { label: "9", value: 9 }, { label: "10.5", value: 10.5 },
-                          { label: "12", value: 12 }, { label: "14", value: 14 }, { label: "16", value: 16 }]} />
-        <Choice label={tr("行の高さ", "Line spacing")} value={s().settings.lineHeight} onPick={set("lineHeight")}
-                options={[{ label: doc(), value: 0 }, { label: "1.5", value: 1.5 }, { label: "1.75", value: 1.75 },
-                          { label: "2.0", value: 2 }]} />
-        <Choice label={tr("本文の書体", "Body font")} value={s().settings.font} onPick={set("font")}
-                options={[{ label: doc(), value: "auto" }, { label: tr("明朝", "Serif"), value: "serif" },
-                          { label: tr("ゴシック", "Sans"), value: "sans" }]} />
-        <Text class="text-xs text-slate-500">{tr("Ctrl+, で開閉、Esc で閉じる", "Ctrl+, to toggle, Esc to close")}</Text>
-      </View>
+        {/* タブの中身 */}
+        <View class="flex-1 min-h-0 overflow-hidden">
+          <View class="flex-col gap-2 px-5 pt-4 pb-5" style={{ width: width(), marginT: -scroll() }}>
+            <Show when={tab() === "view"}>
+              <Section title={tr("表示", "Display")} first />
+              <Row label={tr("配色", "Theme")}>
+                <Choice options={[{ label: tr("明るい", "Light"), value: "light" }, { label: tr("セピア", "Sepia"), value: "sepia" },
+                                  { label: tr("暗い", "Dark"), value: "dark" }]}
+                        value={st().theme} onPick={set("theme")} />
+              </Row>
+              <Row label={tr("表示のしかた", "Layout")} note={tr("連続は窓に合わせて組み直します。縦書きは横へ送ります",
+                                                              "Scroll reflows to the window; vertical text scrolls sideways")}>
+                <Choice options={[{ label: tr("連続", "Scroll"), value: "scroll" }, { label: tr("ページ", "Pages"), value: "page" }]}
+                        value={st().view} onPick={set("view")} />
+              </Row>
+              <Section title={tr("本文（連続表示）", "Body text (scroll)")} />
+              <BodyRows st={st()} set={set} doc={doc()} keys={{ writing: "writing", font: "font", size: "size", lineHeight: "lineHeight" }}
+                        writingNote={tr(".txt はテキストのタブで選びます", ".txt files: see the Text tab")} />
+            </Show>
+
+            <Show when={tab() === "page"}>
+              <Section title={tr("本文（ページ表示と PDF）", "Body text (pages and PDF)")} first />
+              <BodyRows st={st()} set={set} doc={doc()}
+                        keys={{ writing: "pageWriting", font: "pageFont", size: "pageSize", lineHeight: "pageLineHeight" }}
+                        writingNote={tr(".txt はテキストのタブで選びます", ".txt files: see the Text tab")} />
+              <Section title={tr("版面", "Page")} />
+              <Row label={tr("判型", "Paper")} stack>
+                <Choice options={[{ label: doc(), value: "auto" }, { label: "A4", value: "A4" }, { label: "A5", value: "A5" },
+                                  { label: "B5", value: "B5" }, { label: "B6", value: "B6" },
+                                  { label: tr("文庫", "Bunko"), value: "文庫" }, { label: tr("新書", "Shinsho"), value: "新書" }]}
+                        value={st().paper} onPick={set("paper")} />
+              </Row>
+              <Row label={tr("段組", "Columns")}>
+                <Stepper value={st().columns} values={[0, 1, 2, 3]} zeroLabel={doc()} unit={tr(" 段", "")} onPick={set("columns")} />
+              </Row>
+              <Row label={tr("余白", "Margins")} note={tr("四方とも同じ幅", "The same on every side")}>
+                <Stepper value={st().margin} values={[0, 5, 8, 10, 12, 15, 18, 20, 25, 30]} zeroLabel={doc()} unit=" mm"
+                         onPick={set("margin")} />
+              </Row>
+              <Row label={tr("柱（題名）", "Running head")} note={tr("題名の無い文書はファイル名", "The file name if there is no title")}>
+                <Choice options={autoOnOff()} value={st().header} onPick={set("header")} />
+              </Row>
+              <Row label={tr("ノンブル", "Page numbers")}>
+                <Choice options={autoOnOff()} value={st().folio} onPick={set("folio")} />
+              </Row>
+              <Section title={tr("並べ方", "Arrangement")} />
+              <Row label={tr("ページの並べ方（縦置きの判型）", "Page layout (portrait paper)")} stack>
+                <Choice options={[{ label: tr("1 ページ", "Single"), value: "single" },
+                                  { label: tr("見開き（1 ページ目は単独）", "Spread (cover page)"), value: "cover" },
+                                  { label: tr("見開き（1 ページ目から）", "Spread (from page 1)"), value: "pair" }]}
+                        value={!st().spread ? "single" : st().spreadCover ? "cover" : "pair"} onPick={set("spread")} />
+              </Row>
+            </Show>
+
+            <Show when={tab() === "text"}>
+              <Section title={tr("読み方", "Reading")} first />
+              <Row label={tr("記法", "Markup")} note={tr("ルビ・傍点・青空文庫の注記", "Ruby, emphasis marks, Aozora notes")}>
+                <Choice options={[{ label: tr("読む", "Read"), value: "text" }, { label: tr("プレーン", "Plain"), value: "plain" }]}
+                        value={st().textFormat} onPick={set("textFormat")} />
+              </Row>
+              <Row label={tr("書字方向", "Writing direction")}>
+                <Choice options={[{ label: tr("縦書き", "Vertical"), value: "vertical" },
+                                  { label: tr("横書き", "Horizontal"), value: "horizontal" }]}
+                        value={st().textWriting} onPick={set("textWriting")} />
+              </Row>
+              <Row label={tr("英字を英語として組む", "Set Latin text as English")}
+                   note={tr("記法で言語を指定した部分はその言語で組みます", "Text marked with a language uses that language")}>
+                <Choice options={yesNo()} value={st().autoEnglish} onPick={set("autoEnglish")} />
+              </Row>
+              <Show when={s().text}>
+                <Row label={tr("この文書の文字コード", "Encoding of this file") + (s().encoding ? ` — ${s().encoding}` : "")} stack>
+                  <Choice options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "UTF-8", value: "utf-8" },
+                                    { label: "Shift_JIS", value: "shift_jis" }, { label: "UTF-16 LE", value: "utf-16le" },
+                                    { label: "UTF-16 BE", value: "utf-16be" }]}
+                          value={s().textEncoding} onPick={set("textEncoding")} />
+                </Row>
+              </Show>
+              <Section title={tr("縦書きの組み方", "Vertical setting")} />
+              <Row label={tr("日本語の “ ” をちょんちょん括弧にする", "Set Japanese “ ” as vertical quotes")}
+                   note={tr("縦書き用の引用符で組みます", "Uses the quotes made for vertical text")}>
+                <Choice options={yesNo()} value={st().verticalQuotes} onPick={set("verticalQuotes")} />
+              </Row>
+              <Row label={tr("縦中横にする数字", "Upright digits (tate-chu-yoko)")}
+                   note={tr("この桁数までの半角数字を 1 字分に収めます", "Numbers up to this many digits fit in one character")}>
+                <Stepper value={st().tcyDigits} values={[0, 1, 2, 3, 4]} zeroLabel={off()} unit={tr(" 桁", " digits")}
+                         onPick={set("tcyDigits")} />
+              </Row>
+              <Row label={tr("立てる大文字の略語", "Upright capital abbreviations")}
+                   note={tr("PDF・OS のような略語を 1 字ずつ立てます", "Abbreviations like PDF or OS stand letter by letter")}>
+                <Stepper value={st().uprightCapitals} values={[0, 1, 2, 3, 4, 5, 6]} zeroLabel={off()} unit={tr(" 字", " letters")}
+                         onPick={set("uprightCapitals")} />
+              </Row>
+            </Show>
+
+            <Show when={tab() === "system"}>
+              <Section title={tr("言語と画面", "Language and display")} first />
+              <Row label={tr("表示の言語", "Language")}>
+                <Choice options={[{ label: tr("OS に合わせる", "System"), value: "auto" }, { label: "日本語", value: "ja" },
+                                  { label: "English", value: "en" }]}
+                        value={st().lang} onPick={set("lang")} />
+              </Row>
+              <Row label={tr("OS の拡大率に合わせる", "Follow the OS display scale")}
+                   note={s().dpiLocked ? tr("起動オプションで指定されているため変えられません", "Set by a command-line option")
+                                       : tr("変えると画面全体の大きさが変わります", "Changes the size of everything")}>
+                <Choice options={yesNo()} value={st().dpiScale} enabled={!s().dpiLocked} onPick={set("dpiScale")} />
+              </Row>
+              <Section title={tr("この版", "About")} />
+              <Text class="text-sm text-slate-700">{"mdyomu " + s().version}</Text>
+              <Section title={tr("設定ファイル", "Settings file")} />
+              <Text class="text-xs text-slate-600">{s().settingsPath || tr("（保存しない）", "(not saved)")}</Text>
+              <Row label={tr("すべての設定を既定に戻す", "Reset all settings")}
+                   note={tr("最近使ったものとフォルダは残します", "Recent files and the folder are kept")}>
+                <View class="h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-200 focus:bg-slate-300 active:bg-sky-200"
+                      focusable onPress={() => props.send({ type: "set", key: "reset", value: true })}>
+                  <Text class="text-sm text-slate-800">{tr("既定に戻す", "Reset")}</Text>
+                </View>
+              </Row>
+              <Text class="text-xs text-slate-500 mt-3">{tr("Ctrl+, で開閉、Esc で閉じる", "Ctrl+, opens and closes, Esc closes")}</Text>
+            </Show>
+          </View>
+        </View>
       </View>
     </View>
   );
@@ -527,10 +780,12 @@ function App() {
     const v = s();
     const all: (BarEntry & { side: "left" | "right"; prio: number })[] = [];
     all.push({ side: "left", prio: 6, key: "reload", label: tr("読み直す", "Reload"), onPress: () => send({ type: "reload" }) });
+    // PDF は kakupad と同じく左に置き、左の欄でページの設定を見ながら書き出す
+    all.push({ side: "left", prio: 1, key: "pdf", label: "PDF", active: v.pdfOpen, onPress: () => send({ type: "pdf", open: !v.pdfOpen }) });
     if (v.canBack) all.push({ side: "left", prio: 1, key: "back", label: tr("← 戻る", "← Back"), onPress: () => send({ type: "back" }) });
     if (v.canForward) all.push({ side: "left", prio: 2, key: "forward", label: tr("進む →", "Forward →"), onPress: () => send({ type: "forward" }) });
     const textVertical = v.text && v.settings.textWriting === "vertical";
-    all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
+    if (!v.pdfOpen) all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
     if (v.text) {
       all.push({ side: "right", prio: 8, key: "textWriting", label: textVertical ? tr("横書き", "Horizontal") : tr("縦書き", "Vertical"),
                  onPress: () => send({ type: "set", key: "textWriting", value: textVertical ? "horizontal" : "vertical" }) });
@@ -540,8 +795,8 @@ function App() {
     if (v.paged) all.push({ side: "right", prio: 5, key: "spread", label: tr("見開き", "Spread"), active: v.spread, onPress: () => send({ type: "spread" }) });
     else all.push({ side: "right", prio: 5, key: "reflow", label: tr("リフロー", "Reflow"), active: v.reflow, onPress: () => send({ type: "reflow" }) });
     all.push({ side: "right", prio: 3, key: "find", label: tr("検索", "Find"), onPress: () => send({ type: "find", open: !v.find.open, clear: false }) });
-    all.push({ side: "right", prio: 7, key: "pdf", label: "PDF", onPress: () => send({ type: "exportPdf" }) });
     all.push({ side: "right", prio: 0, key: "settings", label: tr("設定", "Settings"), onPress: () => send({ type: "settings" }) });
+    all.push({ side: "right", prio: 2, key: "help", label: tr("ヘルプ", "Help"), active: v.helpOpen, onPress: () => send({ type: "help", open: !v.helpOpen }) });
     // 必ず置くもの（☰・開く・拡大の 3 つ）と題名の最小幅を除いた残りに、優先度の順で入れる
     const fixed = 16 + buttonWidth("☰") + buttonWidth(tr("開く", "Open")) + buttonWidth("−") + 56 + buttonWidth("＋") + 5 * BAR_GAP + TITLE_MIN;
     const more = buttonWidth("⋯") + BAR_GAP;
@@ -596,7 +851,10 @@ function App() {
       </View>
       {/* 目次と本文（本文はアプリが描く。当たりを取らないように何も置かない） */}
       <View class="flex-1 flex-row overflow-hidden">
-        <Show when={s().sidebar}>
+        <Show when={s().pdfOpen}>
+          <PdfPanel s={s} send={send} />
+        </Show>
+        <Show when={!s().pdfOpen && s().sidebar}>
           <Sidebar s={s} send={send} />
         </Show>
         <View class="flex-1" />

@@ -32,6 +32,7 @@ namespace {
 constexpr float kTopBar = 40.0f;       // 上の帯の高さ（ポイント。UI の論理 px と同じ）
 constexpr float kBottomBar = 26.0f;    // 下の帯の高さ
 constexpr float kSidebar = 260.0f;     // 目次の幅（出しているとき）
+constexpr float kPdfPanel = 360.0f;    // PDF の欄の幅（UI の PDF_PANEL_W と同じ）
 constexpr double kSettleMs = 250.0;    // 窓の幅が変わらなくなってから全文を組むまで
 constexpr double kAnimateMs = 1000.0;  // 入力や状態が変わったあと UI を動かし続ける時間（transition の分）
 constexpr double kPollMs = 1000.0;     // 開いている文書の更新を見る間隔
@@ -103,7 +104,7 @@ fs::file_time_type mtimeOf(const std::string& path) {
 
 class App {
 public:
-    explicit App(const AppOptions& o) : opt_(o), lo_(o.load) {}
+    explicit App(const AppOptions& o) : opt_(o), dpiGiven_(!o.dpiScale || o.forceScale > 0.0f), lo_(o.load) {}
     ~App() { shutdown(); }
 
     int run();
@@ -115,11 +116,16 @@ private:
 
     // ---- 文書
     bool open(const std::string& path);            // 開けなければ false（理由はログに出す）
+    void openHelp(bool show);                      // 使い方（data/manual.<言語>.md）を出す・読んでいた文書へ戻る
+    void openPdf(bool show);                       // PDF の欄（左。ページの設定と保存）を出す・閉じる
+    float leftWidth() const { return pdfOpen_ ? kPdfPanel : sidebar_ ? kSidebar : 0.0f; }   // 本文の左の欄の幅（UI の論理 px）
     void openFolder(const std::string& path);      // フォルダを開いて一覧を出し、最初の文書を開く
     void poll();                                   // 文書の更新を見て読み直す・フォルダを走査し直す
     void refreshFiles();                           // UI へ送るファイルの一覧を作り直す
     void relayout(const LoadOptions& next, int kind);   // 0 = 読み直す、1 = 全文、2 = 見えている所だけ
     void checkReflow();
+    /// OS の倍率の設定をコマンドライン（--no-dpi-scale・--scale）が決めている
+    bool dpiLocked() const { return dpiGiven_; }
     void openLink(const std::string& href);
     void jumpTo(double y);                         // 文書内で飛ぶ（戻る履歴に積む）
     void updateHeadings();                         // 組み直したら目次と見出しの位置を作り直す
@@ -132,7 +138,19 @@ private:
     SDL_FRect findRect() const;                    // 検索欄（と一覧）の矩形（UI の論理 px）
     json findState() const;
     void savePdf(std::string path);
-    void fitPageWidth();                           // ページ表示でページが窓より広ければ幅に収まるまで縮める                // ページに組んで PDF に書き出す
+    void fitPageWidth();                           // ページ表示でページが窓より広ければ幅に収まるまで縮める
+    /// スクロールバー（本文の右端と下端に重ねる。ピクセル）。along = 読む向き（横組みは縦、縦組みは横で右が始め）
+    struct ScrollBar {
+        bool on = false;
+        bool horizontal = false;   // 下端の横のバー
+        bool rtl = false;          // 右が始め（縦組みの読む向き）
+        SDL_FRect track{}, thumb{};
+        double maxScroll = 0.0;    // pt
+    };
+    ScrollBar scrollBar(bool along) const;
+    int barAt(float px, float py) const;           // その点のバー（0 = 無し、1 = 読む向き、2 = 直交）
+    void dragBar(int bar, float px, float py);     // つまみを掴んだ所が点に来るようにスクロールする
+    void drawScrollBars();
     void applySettings(bool relayoutDoc);          // 設定（文字の大きさ・書体・配色・言語）を組版と表示に移す
     const char* T(const char* ja, const char* en) const { return lang_ == "en" ? en : ja; }   // UI の言語で選ぶ
 
@@ -153,9 +171,11 @@ private:
     bool saveSnapshot(const std::string& path);
 
     AppOptions opt_;
+    bool dpiGiven_ = false;            // --no-dpi-scale か --scale があった（設定の「OS の倍率に合わせる」は効かない）
     md::Value baseOverrides_;          // コマンドラインの上書き（設定はこの上に足す）
     std::string lang_ = "ja";          // UI の言語（設定の auto を OS の言語で決めたもの）
     bool settingsOpen_ = false;        // 設定のダイアログを出している（ポインタはすべて UI へ）
+    std::string settingsTab_ = "view"; // 設定のダイアログのタブ: view / page / text / system
     bool debug_ = SDL_getenv("MDYOMU_DEBUG") != nullptr;
     LoadOptions lo_;
     Document doc_;
@@ -206,11 +226,25 @@ private:
     Clock::time_point lastReflow_ = Clock::now();
     std::string hoverHref_;
     std::vector<double> history_;     // 戻る
+    // 使い方を出しているあいだ、読んでいた文書（閉じたら戻す）
+    bool helpOpen_ = false;
+    bool openingHelp_ = false;
+    Document savedDoc_;
+    double savedY_ = 0.0, savedX_ = 0.0;
+    std::vector<double> savedHistory_, savedForward_;
+    std::string savedEncoding_;
+    int savedLayoutGen_ = 0;
+    int layoutGen_ = 0;                // 設定で組み直した回数（使い方から戻るとき、読んでいた文書を組み直すか決める）
+    bool pdfOpen_ = false;             // PDF の欄を出している（ページ表示で見せる）
+    float pdfZoom_ = 0.0f;             // PDF の欄を出す前の拡大率
     bool searching_ = false;           // 検索欄を出している（文字は SDL のテキスト入力で受ける。IME の変換中は preedit_）
     std::u16string preedit_;           // IME の変換中の文字（確定すると SDL_EVENT_TEXT_INPUT で届く）
     bool findList_ = false;            // 検索結果の一覧を出す
     bool ignoreCase_ = true;           // 英字の大文字・小文字を区別しない
     bool dragging_ = false;            // 本文で選択している
+    int barDrag_ = 0;                  // つまみを引いているバー（1 = 読む向き、2 = 直交）
+    float barGrab_ = 0.0f;             // つまみの中の掴んだ位置（ピクセル。バーの向きに、始めの端から）
+    int barHover_ = 0;                 // ポインタが乗っているバー
     bool uiPress_ = false;             // UI の上でボタンを押している
     float mouseX_ = -1.0f, mouseY_ = -1.0f;   // UI の論理 px
     float downX_ = 0.0f, downY_ = 0.0f;       // 本文で押した位置（ピクセル）
@@ -302,6 +336,11 @@ bool App::open(const std::string& path) {
         }
         // 文字コードの選び直しは文書ごと（別の文書を開いたら判定に戻す）
         if (!doc_.view || fs::u8path(path) != fs::u8path(doc_.path)) next.textEncoding = "auto";
+        if (helpOpen_ && !openingHelp_) {
+            // 使い方を出しているときに別の文書を開いたら、使い方は閉じたことにする（読んでいた文書へは戻らない）
+            helpOpen_ = false;
+            savedDoc_ = Document{};
+        }
         const auto t0 = Clock::now();
         Document nd = loadDocument(path, next);
         lastReflowMs_ = msSince(t0);
@@ -319,8 +358,10 @@ bool App::open(const std::string& path) {
         if (tiles_) tiles_->setDesk(doc_.paged ? 0xFFC4C9D0u : 0xFFFFFFFFu);
         fitPageWidth();
         docMtime_ = mtimeOf(doc_.path);
-        lib_.addRecent(fs::u8path(doc_.path));
-        lib_.save();
+        if (!openingHelp_) {   // 使い方は最近使ったものに入れない
+            lib_.addRecent(fs::u8path(doc_.path));
+            lib_.save();
+        }
         refreshFiles();
         ok = true;
     } catch (const std::exception& ex) {
@@ -699,7 +740,7 @@ void App::updateSize() {
     winH_ = static_cast<int>(std::lround(ph / v_.density));
     areaTop_ = std::round(kTopBar * v_.density);
     const int areaBottom = static_cast<int>(std::round(kBottomBar * v_.density));
-    areaLeft_ = sidebar_ ? std::round(kSidebar * v_.density) : 0.0f;
+    areaLeft_ = std::round(leftWidth() * v_.density);
     v_.width = std::max(1, pw - static_cast<int>(areaLeft_));
     v_.height = std::max(1, ph - static_cast<int>(areaTop_) - areaBottom);
     if (!docTex_ || docTexW_ != v_.width || docTexH_ != v_.height) {
@@ -738,13 +779,147 @@ void App::scrollBy(double px, double pxX) {
 
 Point App::toDoc(float px, float py) const { return v_.toDoc(doc_, px - areaLeft_, py - areaTop_); }
 
+App::ScrollBar App::scrollBar(bool along) const {
+    ScrollBar b;
+    if (!doc_.view) return b;
+    b.maxScroll = along ? v_.maxScrollY(doc_) : v_.maxScrollX(doc_);
+    if (b.maxScroll <= 0.0) return b;
+    b.on = true;
+    // 横組み: 読む向きは右端の縦のバー、直交は下端。縦組み: 読む向きは下端の横のバー（右が始め）、直交は右端
+    b.horizontal = doc_.vertical == along;
+    b.rtl = doc_.vertical && along;
+    const float t = std::round(10.0f * v_.density);
+    const float w = static_cast<float>(v_.width), h = static_cast<float>(v_.height);
+    // 両方出るときは角を空ける
+    const bool other = (along ? v_.maxScrollX(doc_) : v_.maxScrollY(doc_)) > 0.0;
+    const float len = (b.horizontal ? w : h) - (other ? t : 0.0f);
+    b.track = b.horizontal ? SDL_FRect{areaLeft_, areaTop_ + h - t, len, t} : SDL_FRect{areaLeft_ + w - t, areaTop_, t, len};
+    const double view = (b.horizontal ? w : h) / v_.scale();
+    const double total = view + b.maxScroll;
+    const float thumbLen = std::max(std::round(24.0f * v_.density), static_cast<float>(len * view / total));
+    const double pos = along ? v_.scrollY : v_.scrollX;
+    float start = static_cast<float>((len - thumbLen) * pos / b.maxScroll);
+    if (b.rtl) start = len - thumbLen - start;
+    b.thumb = b.horizontal ? SDL_FRect{b.track.x + start, b.track.y, thumbLen, t} : SDL_FRect{b.track.x, b.track.y + start, t, thumbLen};
+    return b;
+}
+
+int App::barAt(float px, float py) const {
+    for (int k = 1; k <= 2; ++k) {
+        const ScrollBar b = scrollBar(k == 1);
+        if (b.on && px >= b.track.x && px < b.track.x + b.track.w && py >= b.track.y && py < b.track.y + b.track.h) return k;
+    }
+    return 0;
+}
+
+void App::dragBar(int bar, float px, float py) {
+    const ScrollBar b = scrollBar(bar == 1);
+    if (!b.on) return;
+    const float len = b.horizontal ? b.track.w : b.track.h;
+    const float thumbLen = b.horizontal ? b.thumb.w : b.thumb.h;
+    if (len <= thumbLen) return;
+    float start = (b.horizontal ? px - b.track.x : py - b.track.y) - barGrab_;
+    start = std::clamp(start, 0.0f, len - thumbLen);
+    if (b.rtl) start = len - thumbLen - start;
+    const double target = b.maxScroll * start / (len - thumbLen);
+    if (bar == 1) v_.scrollY = target;
+    else v_.scrollX = target;
+    v_.clamp(doc_);
+    docDirty_ = true;
+}
+
+void App::drawScrollBars() {
+    SDL_SetRenderDrawBlendMode(ren_, SDL_BLENDMODE_BLEND);
+    for (int k = 1; k <= 2; ++k) {
+        const ScrollBar b = scrollBar(k == 1);
+        if (!b.on) continue;
+        const bool hot = barDrag_ == k || barHover_ == k;
+        SDL_SetRenderDrawColor(ren_, 0x80, 0x80, 0x80, hot ? 0x30 : 0x18);   // 溝（どの配色でも見えるように灰の半透明）
+        SDL_RenderFillRect(ren_, &b.track);
+        const float m = std::round(2.0f * v_.density);   // つまみは溝より少し細く
+        const SDL_FRect th = b.horizontal ? SDL_FRect{b.thumb.x, b.thumb.y + m, b.thumb.w, b.thumb.h - 2 * m}
+                                          : SDL_FRect{b.thumb.x + m, b.thumb.y, b.thumb.w - 2 * m, b.thumb.h};
+        SDL_SetRenderDrawColor(ren_, 0x64, 0x74, 0x8B, hot ? 0xD0 : 0x90);
+        SDL_RenderFillRect(ren_, &th);
+    }
+}
+
+void App::openHelp(bool show) {
+    if (show == helpOpen_) return;
+    if (show) {
+        settingsOpen_ = false;
+        if (pdfOpen_) openPdf(false);
+        const fs::path manual = fs::current_path() / "data" / (lang_ == "ja" ? "manual.ja.md" : "manual.en.md");
+        std::error_code ec;
+        if (!fs::exists(manual, ec)) {
+            notice_ = T("使い方の文書がありません: ", "The manual is missing: ") + pathString(manual);
+            noticeUntil_ = Clock::now() + std::chrono::seconds(5);
+            touch();
+            return;
+        }
+        // 読んでいた文書をそのまま取っておく（戻すときに組み直さない）
+        savedDoc_ = std::move(doc_);
+        doc_ = Document{};
+        savedY_ = v_.scrollY;
+        savedX_ = v_.scrollX;
+        savedHistory_ = history_;
+        savedForward_ = forward_;
+        savedEncoding_ = lo_.textEncoding;
+        savedLayoutGen_ = layoutGen_;
+        openingHelp_ = true;
+        const bool ok = open(pathString(manual));
+        openingHelp_ = false;
+        if (ok) {
+            helpOpen_ = true;
+            return;
+        }
+        show = false;   // 開けなければ読んでいた文書へ戻す
+    }
+    helpOpen_ = false;
+    if (!savedDoc_.view) return;
+    if (tiles_) tiles_->idle();
+    doc_ = std::move(savedDoc_);
+    savedDoc_ = Document{};
+    lo_.textEncoding = savedEncoding_;
+    history_ = savedHistory_;
+    forward_ = savedForward_;
+    marks_.clear();
+    // 使い方を見ているあいだに設定で組み直したら、読んでいた文書も今の設定で組み直す（位置は割合で保つ）
+    if (layoutGen_ != savedLayoutGen_) {
+        const double frac = doc_.contentHeight > 0.0 ? savedY_ / doc_.contentHeight : 0.0;
+        relayout(lo_, 0);
+        savedY_ = frac * doc_.contentHeight;
+    }
+    updateHeadings();
+    v_.scrollY = savedY_;
+    v_.scrollX = savedX_;
+    v_.clamp(doc_);
+    if (win_) SDL_SetWindowTitle(win_, ("mdyomu — " + doc_.fileName()).c_str());
+    if (tiles_) tiles_->setDesk(doc_.paged ? 0xFFC4C9D0u : 0xFFFFFFFFu);
+    docMtime_ = mtimeOf(doc_.path);
+    refreshFiles();
+    docDirty_ = true;
+    touch();
+}
+
+void App::openPdf(bool show) {
+    if (show == pdfOpen_) return;
+    if (show && helpOpen_) openHelp(false);   // 書き出すのは読んでいた文書
+    settingsOpen_ = false;
+    if (show) pdfZoom_ = v_.zoom;
+    pdfOpen_ = show;
+    updateSize();
+    applySettings(true);   // ページ表示にする・戻す（ページが窓に収まるように縮める）
+    if (!show && pdfZoom_ > 0.0f) setZoom(pdfZoom_, 0.0f, 0.0f);   // 閉じたら開く前の拡大率に戻す
+}
+
 bool App::inDocArea(float x, float y) const {
     if (settingsOpen_) return false;
     if (searching_) {
         const SDL_FRect f = findRect();
         if (x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h) return false;
     }
-    return y >= kTopBar && y < winH_ - kBottomBar && x >= (sidebar_ ? kSidebar : 0.0f);
+    return y >= kTopBar && y < winH_ - kBottomBar && x >= leftWidth();
 }
 
 void App::composeDocument() {
@@ -777,7 +952,11 @@ json App::uiState() const {
     // ページ表示で見ている段のページ（見開きなら 2 つ。1 始まり）
     int pageNo = 0, pageLast = 0;
     if (doc_.view && doc_.paged && !doc_.rowFirstPage.empty()) {
-        const size_t row = std::min(view::blockAt(doc_.view->doc, v_.scrollY + v_.height / v_.scale() * 0.3),
+        // 表示の始端から 3 割の所の段。ただし段（ページ）が小さく見えているときは始端の段の半ばまで
+        const auto& blocks = doc_.view->doc.blocks;
+        const size_t first = std::min(view::blockAt(doc_.view->doc, v_.scrollY), blocks.size() - 1);
+        const double probe = std::min(v_.scrollY + v_.extent(doc_) * 0.3, blocks[first].top + blocks[first].height * 0.5);
+        const size_t row = std::min(view::blockAt(doc_.view->doc, std::max(v_.scrollY, probe)),
                                     doc_.rowFirstPage.size() - 1);
         pageNo = doc_.rowFirstPage[row] + 1;
         pageLast = row + 1 < doc_.rowFirstPage.size() ? doc_.rowFirstPage[row + 1] : doc_.pageCount;
@@ -810,6 +989,13 @@ json App::uiState() const {
                 {"lang", lang_},
                 {"theme", lib_.settings.theme},
                 {"settingsOpen", settingsOpen_},
+                {"pdfOpen", pdfOpen_},
+                {"helpOpen", helpOpen_},
+                {"pdfPanelWidth", kPdfPanel},
+                {"settingsTab", settingsTab_},
+                {"settingsPath", lib_.prefFile().empty() ? std::string() : pathString(lib_.prefFile())},
+                {"version", MDYOMU_VERSION},
+                {"dpiLocked", dpiLocked()},
                 {"find", findState()},
                 {"paged", doc_.paged},
                 {"page", pageNo},
@@ -882,7 +1068,11 @@ void App::handleCommand(const json& c) {
         lib_.settings.spread = !lib_.settings.spread;
         lib_.save();
         applySettings(true);
-    } else if (type == "exportPdf") {
+    } else if (type == "pdf") {
+        openPdf(c.value("open", !pdfOpen_));
+    } else if (type == "help") {
+        openHelp(c.value("open", !helpOpen_));
+    } else if (type == "exportPdf" || type == "pdfSave") {
         if (doc_.view) {
             static const SDL_DialogFileFilter pdf[] = {{"PDF", "pdf"}};
             fs::path def = fs::u8path(doc_.path);
@@ -909,6 +1099,9 @@ void App::handleCommand(const json& c) {
     } else if (type == "settings") {
         settingsOpen_ = c.contains("open") ? c.value("open", false) : !settingsOpen_;
         hoverHref_.clear();
+    } else if (type == "settingsTab") {
+        const std::string t = c.value("tab", "");
+        if (t == "view" || t == "page" || t == "text" || t == "system") settingsTab_ = t;
     } else if (type == "set") {
         // 設定を 1 つ変える: {key, value}
         Settings& st = lib_.settings;
@@ -930,8 +1123,36 @@ void App::handleCommand(const json& c) {
         }
         else if (key == "size" && v.is_number()) { st.size = v.get<double>(); doc = true; }
         else if (key == "lineHeight" && v.is_number()) { st.lineHeight = v.get<double>(); doc = true; }
+        else if (key == "pageWriting" && v.is_string()) { st.pageWriting = v.get<std::string>(); doc = true; }
+        else if (key == "pageFont" && v.is_string()) { st.pageFont = v.get<std::string>(); doc = true; }
+        else if (key == "pageSize" && v.is_number()) { st.pageSize = v.get<double>(); doc = true; }
+        else if (key == "pageLineHeight" && v.is_number()) { st.pageLineHeight = v.get<double>(); doc = true; }
         else if (key == "textFormat" && v.is_string()) { st.textFormat = v.get<std::string>(); doc = true; }
         else if (key == "textWriting" && v.is_string()) { st.textWriting = v.get<std::string>(); doc = true; }
+        else if (key == "margin" && v.is_number()) { st.margin = v.get<int>(); doc = true; }
+        else if (key == "columns" && v.is_number()) { st.columns = v.get<int>(); doc = true; }
+        else if (key == "header" && v.is_string()) { st.header = v.get<std::string>(); doc = true; }
+        else if (key == "folio" && v.is_string()) { st.folio = v.get<std::string>(); doc = true; }
+        else if (key == "autoEnglish" && v.is_boolean()) { st.autoEnglish = v.get<bool>(); doc = true; }
+        else if (key == "verticalQuotes" && v.is_boolean()) { st.verticalQuotes = v.get<bool>(); doc = true; }
+        else if (key == "tcyDigits" && v.is_number()) { st.tcyDigits = v.get<int>(); doc = true; }
+        else if (key == "uprightCapitals" && v.is_number()) { st.uprightCapitals = v.get<int>(); doc = true; }
+        else if (key == "dpiScale" && v.is_boolean() && !dpiLocked()) {
+            st.dpiScale = v.get<bool>();
+            opt_.dpiScale = st.dpiScale;
+            updateSize();
+            checkReflow();
+        }
+        else if (key == "reset") {
+            // すべての設定を既定に戻す（最近使ったもの・フォルダは残す）。拡大率と左の欄も戻す
+            st = Settings{};
+            if (!dpiLocked()) opt_.dpiScale = st.dpiScale;
+            v_.zoom = st.zoom;
+            sidebar_ = st.sidebar;
+            lo_.textEncoding = "auto";
+            updateSize();
+            doc = true;
+        }
         else if (key == "textEncoding" && v.is_string()) {
             // 文書ごと（設定には残さない）
             const std::string e = v.get<std::string>();
@@ -962,7 +1183,7 @@ void App::frame() {
     }
     // UI: 状態を送って 1 フレーム進め、届いた操作を処理する
     if (ui_->setState(uiState())) touch();
-    const bool docPointer = dragging_ || (!uiPress_ && inDocArea(mouseX_, mouseY_));
+    const bool docPointer = dragging_ || barDrag_ != 0 || (!uiPress_ && inDocArea(mouseX_, mouseY_));
     ui_->setPointer(docPointer ? -1.0f : mouseX_, docPointer ? -1.0f : mouseY_, uiPress_);
     ui_->tick();
     json cmd;
@@ -977,6 +1198,7 @@ void App::frame() {
     SDL_RenderClear(ren_);
     const SDL_FRect dst{areaLeft_, areaTop_, static_cast<float>(v_.width), static_cast<float>(v_.height)};
     SDL_RenderTexture(ren_, docTex_, nullptr, &dst);
+    drawScrollBars();
     ui_->draw(v_.density);
     SDL_RenderPresent(ren_);
 }
@@ -1002,6 +1224,7 @@ void App::handleEvent(const SDL_Event& e) {
     case SDL_EVENT_WINDOW_EXPOSED: touch(); break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         mouseX_ = mouseY_ = -1.0f;
+        barHover_ = 0;
         touch();
         break;
     case SDL_EVENT_DROP_FILE:
@@ -1048,6 +1271,25 @@ void App::handleEvent(const SDL_Event& e) {
         }
         downX_ = e.button.x * pixelDensity_;
         downY_ = e.button.y * pixelDensity_;
+        if (const int k = barAt(downX_, downY_)) {
+            // つまみを掴めば引く。溝を押したら 1 画面ずつその向きへ（押した所につまみが来るまで続けはしない）
+            const ScrollBar b = scrollBar(k == 1);
+            const float at = b.horizontal ? downX_ - b.track.x : downY_ - b.track.y;
+            const float t0 = b.horizontal ? b.thumb.x - b.track.x : b.thumb.y - b.track.y;
+            const float tl = b.horizontal ? b.thumb.w : b.thumb.h;
+            if (at >= t0 && at < t0 + tl) {
+                barDrag_ = k;
+                barGrab_ = at - t0;
+            } else {
+                const bool before = at < t0;   // 溝の始めの側（rtl なら右が始めなので向きを返す）
+                const bool forward = b.rtl ? before : !before;
+                const double page = (b.horizontal ? v_.width : v_.height) * 0.9;
+                if (k == 1) scrollBy(forward ? page : -page);
+                else scrollBy(0.0, forward ? page : -page);
+            }
+            docDirty_ = true;
+            break;
+        }
         const Point p = toDoc(downX_, downY_);
         const auto link = view::linkAt(doc_.view->doc, p);
         downHref_ = link ? link->href : std::string();
@@ -1066,6 +1308,18 @@ void App::handleEvent(const SDL_Event& e) {
         mouseX_ = uiX(e.motion.x);
         mouseY_ = uiX(e.motion.y);
         const float mx = e.motion.x * pixelDensity_, my = e.motion.y * pixelDensity_;
+        if (barDrag_) {
+            dragBar(barDrag_, mx, my);
+            break;
+        }
+        if (const int k = (!dragging_ && !uiPress_ && inDocArea(mouseX_, mouseY_)) ? barAt(mx, my) : 0; k != barHover_) {
+            barHover_ = k;
+            touch();
+        }
+        if (barHover_ && !dragging_) {
+            SDL_SetCursor(arrow_);
+            break;
+        }
         if (dragging_) {
             if (const auto pos = view::hitText(doc_.view->doc, toDoc(mx, my))) marks_.selB = pos;
             // 本文の端より外へ引いたらスクロールする（横組みは上下、縦組みは左右。左が先）
@@ -1101,6 +1355,10 @@ void App::handleEvent(const SDL_Event& e) {
             uiPress_ = false;
             break;
         }
+        if (barDrag_) {
+            barDrag_ = 0;
+            break;
+        }
         if (!dragging_) break;
         dragging_ = false;
         const float ux = e.button.x * pixelDensity_, uy = e.button.y * pixelDensity_;
@@ -1134,6 +1392,10 @@ void App::handleEvent(const SDL_Event& e) {
         const double page = v_.along(doc_) * 0.9;
         const double step = 60.0 * v_.density;
         const bool vert = doc_.vertical;
+        if (k == SDLK_F1) {
+            openHelp(!helpOpen_);
+            break;
+        }
         if (settingsOpen_) {
             if (k == SDLK_ESCAPE || (ctrl && k == SDLK_COMMA)) settingsOpen_ = false;
             else if (ctrl && k == SDLK_Q) running_ = false;
@@ -1185,6 +1447,10 @@ void App::handleEvent(const SDL_Event& e) {
             docDirty_ = true;
         } else if (searching_) {
             // 打った文字は SDL_EVENT_TEXT_INPUT で受ける
+        } else if (k == SDLK_ESCAPE && pdfOpen_) {
+            openPdf(false);
+        } else if (k == SDLK_ESCAPE && helpOpen_) {
+            openHelp(false);
         } else if (k == SDLK_ESCAPE) {
             if (marks_.hasSelection()) {
                 marks_.selA.reset();
@@ -1252,40 +1518,67 @@ void App::applySettings(bool relayoutDoc) {
     if (tiles_) tiles_->setTheme(st.theme == "dark" ? 2 : st.theme == "sepia" ? 1 : 0);
     // 組版の設定: コマンドラインの上書きの上に設定を足す（「文書のまま」は足さない）
     md::Value ov = baseOverrides_;
-    if (st.size > 0.0) ov.set("size", md::Value::makeNumber(st.size));
-    if (st.lineHeight > 0.0) ov.set("line_height", md::Value::makeNumber(st.lineHeight));
-    if (st.font != "auto") {
-        md::Value list = md::Value::makeList();
-        list.list.push_back(md::Value::makeString(st.font));
-        ov.set("font_body", list);
-    }
-    // 書字方向は連続表示にも効かせる（縦組みは横へ送る）。判型はページ表示のときだけ（連続表示は窓に合わせて組む）
-    if (st.writing != "auto") ov.set("writing", md::Value::makeString(st.writing));
+    // 本文の設定（連続表示とページ表示で別）
+    auto body = [](md::Value& m, double size, double lineHeight, const std::string& font, const std::string& writing) {
+        if (size > 0.0) m.set("size", md::Value::makeNumber(size));
+        if (lineHeight > 0.0) m.set("line_height", md::Value::makeNumber(lineHeight));
+        if (font != "auto") {
+            md::Value list = md::Value::makeList();
+            list.list.push_back(md::Value::makeString(font));
+            m.set("font_body", list);
+        }
+        // 縦書きは連続表示でも縦に組む（横へ送る）
+        if (writing != "auto") m.set("writing", md::Value::makeString(writing));
+    };
+    md::Value sov = md::Value::makeMap();
+    body(sov, st.size, st.lineHeight, st.font, st.writing);
+    lo_.scrollOverrides = sov;
+    // テキスト（.txt）の組み方（Markdown には効かない）
+    ov.set("latin_language", md::Value::makeString(st.autoEnglish ? "en" : ""));
+    ov.set("vertical_quotes", md::Value::makeBool(st.verticalQuotes));
+    ov.set("tcy_digits", md::Value::makeNumber(st.tcyDigits));
+    ov.set("upright_capitals", md::Value::makeNumber(st.uprightCapitals));
     lo_.overrides = ov;
     // ページ表示: 判型のページを縦に並べる
-    lo_.paged = st.view == "page";
+    lo_.paged = st.view == "page" || pdfOpen_;   // PDF の欄を出しているあいだはページで見せる
     lo_.spread = st.spread;
     lo_.spreadCover = st.spreadCover;
     md::Value pov = md::Value::makeMap();
+    body(pov, st.pageSize, st.pageLineHeight, st.pageFont, st.pageWriting);
     if (st.paper != "auto") pov.set("paper", md::Value::makeString(st.paper));
+    if (st.margin > 0) pov.set("margin", md::Value::makeNumber(st.margin));
+    if (st.columns > 0) pov.set("columns", md::Value::makeNumber(st.columns));
+    // 柱は題名（無ければファイル名）、ノンブルは「ページ / 総ページ」。しないなら柱は空・ノンブルは null で消す
+    if (st.header == "on") pov.set("header", md::Value::makeString("{title}"));
+    else if (st.header == "off") pov.set("header", md::Value::makeString(""));   // null は「決めない」（題名に戻る）
+    if (st.folio == "on") pov.set("footer", md::Value::makeString("{page} / {pages}"));
+    else if (st.folio == "off") pov.set("footer", md::Value());
     lo_.pageOverrides = pov;
+    lo_.headerFileName = st.header == "on";
     lo_.textFormat = st.textFormat;
     lo_.textWriting = st.textWriting;
     const bool wasPaged = doc_.paged;
-    const float oldWidth = doc_.pageWidth;
-    if (relayoutDoc && doc_.view) relayout(lo_, 0);
+    const bool wasVertical = doc_.vertical;
+    const float oldWidth = doc_.vertical ? doc_.pageHeight : doc_.pageWidth;
+    if (relayoutDoc && doc_.view) {
+        relayout(lo_, 0);
+        ++layoutGen_;
+    }
     // ページで組んだかで机の色を決める
     if (tiles_) tiles_->setDesk((doc_.view ? doc_.paged : lo_.paged) ? 0xFFC4C9D0u : 0xFFFFFFFFu);
     // ページ表示に切り替えた・見開きや判型で広くなったら、窓の幅に収まるまで縮める
-    if (doc_.paged && (!wasPaged || doc_.pageWidth > oldWidth + 0.5f)) fitPageWidth();
+    const float newWidth = doc_.vertical ? doc_.pageHeight : doc_.pageWidth;
+    if (doc_.paged && (!wasPaged || wasVertical != doc_.vertical || newWidth > oldWidth + 0.5f)) fitPageWidth();
     docDirty_ = true;
     touch();
 }
 
 void App::fitPageWidth() {
-    if (!doc_.view || !doc_.paged || v_.width <= 0) return;
-    const float need = doc_.pageWidth * v_.scale();
-    if (need > v_.width) setZoom(v_.zoom * v_.width / need, 0.0f, 0.0f);
+    // ページの並ぶ向きと直交する向き（縦に並べるなら幅、縦組みを横に並べるなら高さ）を窓に収める
+    const int room = v_.across(doc_);
+    if (!doc_.view || !doc_.paged || room <= 0) return;
+    const float need = (doc_.vertical ? doc_.pageHeight : doc_.pageWidth) * v_.scale();
+    if (need > room) setZoom(v_.zoom * room / need, 0.0f, 0.0f);
 }
 
 void App::savePdf(std::string path) {
@@ -1332,6 +1625,7 @@ int App::run() {
         if (lib_.loaded) {
             if (opt_.zoom == 1.0f) v_.zoom = lib_.settings.zoom;   // コマンドラインの --zoom が先
             sidebar_ = lib_.settings.sidebar;
+            if (!dpiLocked()) opt_.dpiScale = lib_.settings.dpiScale;
             updateSize();
         }
     }
@@ -1341,6 +1635,13 @@ int App::run() {
     if (opt_.spread) lib_.settings.spread = true;
     if (opt_.spreadPair) lib_.settings.spreadCover = false;
     baseOverrides_ = opt_.load.overrides;
+    // --setting はスナップショットだけ（設定ファイルを読まない・書かないので、保存された設定を変えない）
+    for (const auto& [key, text] : snapshot ? opt_.settings : decltype(opt_.settings){}) {
+        // 値は数・真偽・文字列のどれか（設定のダイアログが送るものと同じ形）
+        json v = json::parse(text, nullptr, false);
+        if (v.is_discarded() || !(v.is_number() || v.is_boolean())) v = text;
+        handleCommand(json{{"type", "set"}, {"key", key}, {"value", v}});
+    }
     applySettings(false);
     // 既定の文書（ようこそ）は UI の言語に合わせる
     if (opt_.welcome && lang_ == "en") {
@@ -1372,6 +1673,12 @@ int App::run() {
         runSearch(false);
     }
 
+    if (opt_.panel == "pdf") openPdf(true);
+    else if (opt_.panel == "help") openHelp(true);
+    if (!opt_.settingsTab.empty()) {
+        handleCommand(json{{"type", "settingsTab"}, {"tab", opt_.settingsTab}});
+        settingsOpen_ = true;
+    }
     if (snapshot) {
         if (doc_.view && opt_.scroll > 0.0) {
             v_.scrollY = opt_.scroll;

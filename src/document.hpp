@@ -34,7 +34,9 @@ struct LoadOptions {
     bool paged = false;         ///< ページ単位で組む（判型のページを縦に並べる。段組はこちら）
     bool spread = false;        ///< ページ表示を見開きにする（縦置きの判型のときだけ）
     bool spreadCover = true;    ///< 見開きで 1 ページ目を単独にする（本の並び）。false なら 1–2、3–4 … と組む
-    typeset::md::Value pageOverrides = typeset::md::Value::makeMap();   ///< ページで組むときだけ足す設定（writing・paper）
+    typeset::md::Value scrollOverrides = typeset::md::Value::makeMap(); ///< 連続表示で組むときだけ足す設定（本文の大きさ・書体・書字方向など）
+    typeset::md::Value pageOverrides = typeset::md::Value::makeMap();   ///< ページで組むときだけ足す設定（判型・余白・段組・柱・ノンブル）
+    bool headerFileName = false;  ///< 柱を出す設定で、文書に題名が無ければファイル名を柱にする
     // プレーンテキスト（.txt）だけに効く設定
     std::string textFormat = "text";        ///< text（ルビ・傍点などの記法を読む）/ plain（そのまま）
     std::string textWriting = "vertical";   ///< vertical / horizontal

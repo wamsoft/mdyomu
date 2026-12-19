@@ -6,6 +6,7 @@
 
 #include "typeset/backend/pdf_writer.hpp"
 #include "typeset/text/encoding.hpp"
+#include "typeset/text/utf.hpp"
 #include "typeset/view/document_text.hpp"
 #include "library.hpp"
 
@@ -66,6 +67,20 @@ page::PageMaster masterFor(const page::PageMaster& base, const LoadOptions& lo) 
 
 namespace {
 
+/**
+ * ページに組む。headerFileName なら、題名の無い文書の柱（"{title}"）をファイル名にする（kakupad と同じ）
+ */
+std::vector<page::Page> layoutPages(md::Converter& conv, const std::string& path, bool headerFileName) {
+    page::PageSequence seq = conv.pageSequence();
+    if (headerFileName && conv.options().title.empty() && seq.master.header) {
+        const std::u16string name = text::utf8ToUtf16(pathString(std::filesystem::u8path(path).stem()));
+        for (inl::InlineRun& r : seq.master.header->para.runs) {
+            for (size_t at; (at = r.text.find(u"{title}")) != std::u16string::npos;) r.text.replace(at, 7, name);
+        }
+    }
+    return conv.layout(seq);
+}
+
 /// 版面の行の長さ（横組みは幅、縦組みは高さ）
 float lineLengthOf(const page::PageMaster& m) {
     return verticalMaster(m) ? m.size.h - m.margin.top - m.margin.bottom : m.size.w - m.margin.inner - m.margin.outer;
@@ -80,7 +95,7 @@ void setLayout(Document& d, page::ContinuousDocument doc, float lineLength, bool
     d.indexMs = msSince(t0);
     d.pageWidth = vd->doc.pageSize.w;
     d.pageHeight = vd->doc.pageSize.h;
-    d.vertical = !d.paged && isVertical(vd->doc.writingMode);
+    d.vertical = vd->doc.writingMode == WritingMode::VerticalRl;   // 縦組みの連続表示と、縦組みを 1 ページずつ並べたページ表示
     d.contentHeight = vd->doc.height;
     d.lineLength = lineLength;
     d.interim = interim;
@@ -107,6 +122,59 @@ void collectBookmarks(const std::vector<dl::Item>& items, float ox, float oy, st
 }
 
 /**
+ * 縦組みのページを右から左へ並べた 1 つの連続文書にする（1 ページ = ブロック 1 つ）。ブロックは右と上下に kPageGap の
+ * 机を取り（最後のページは左にも）、紙をその中に置く。行送り方向の位置は右端からの距離で、縦組みの連続表示と同じに
+ * 選択・検索・リンク・しおりが動く
+ */
+void layoutPagedRow(Document& d, std::vector<page::Page>& pages, float maxH) {
+    page::ContinuousDocument doc;
+    doc.writingMode = WritingMode::VerticalRl;
+    const float docH = maxH + 2.0f * kPageGap;
+    d.rowFirstPage.clear();
+    double pos = 0.0;
+    size_t headingNo = 0;
+    for (size_t i = 0; i < pages.size(); ++i) {
+        page::Page& pg = pages[i];
+        const float pw = pg.dl.page.w, ph = pg.dl.page.h;
+        page::BlockResult b;
+        b.kind = page::BlockResult::Kind::Block;
+        b.blockIndex = i;
+        b.top = pos;
+        b.height = pw + kPageGap + (i + 1 == pages.size() ? kPageGap : 0.0f);
+        b.dl.page = Size{static_cast<Pt>(b.height), docH};
+        d.rowFirstPage.push_back(static_cast<int>(i));
+        const float ox = -(kPageGap + pw);          // 紙の左端（局所座標。右端が 0）
+        const float oy = (docH - ph) * 0.5f;
+        b.dl.addRect(Rect{ox, oy, pw, ph}, Color::rgb(255, 255, 255));   // 紙
+        std::vector<dl::Bookmark> marks;
+        collectBookmarks(pg.dl.items, 0.0f, 0.0f, marks);
+        dl::Group g;
+        g.xform = Matrix::translation(ox, oy);
+        g.children = std::move(pg.dl.items);
+        b.dl.items.push_back(std::move(g));
+        for (page::PlacedParagraph pp : pg.paragraphs) {
+            pp.origin.x += ox;
+            pp.origin.y += oy;
+            b.paragraphs.push_back(std::move(pp));
+        }
+        for (const dl::Bookmark& m : marks) {
+            doc.headings.push_back(page::ContinuousHeading{m.title, m.level, i});
+            // 行き先は見出しの行が右端に少し余白を残して見える位置（右端からの距離）
+            const double along = kPageGap + pw - m.pos.x - 24.0;
+            b.anchors.push_back(page::Anchor{"heading:" + std::to_string(headingNo++), static_cast<Pt>(std::max(0.0, along))});
+        }
+        pos += b.height;
+        doc.blocks.push_back(std::move(b));
+    }
+    doc.height = pos;
+    doc.pageSize = Size{static_cast<Pt>(pos), docH};
+    d.paged = true;
+    d.spread = false;
+    d.pageCount = static_cast<int>(pages.size());
+    setLayout(d, std::move(doc), maxH, false);
+}
+
+/**
  * ページに組み、ページを縦に並べた 1 つの連続文書にする（段 1 つ = ブロック 1 つ。段は 1 ページか見開きの 2 ページ）。
  * ブロックは上と左右に kPageGap の机を取り、紙（白の矩形）の上にページの dl を平行移動して載せる。段落の原点も同じだけ
  * ずらすので、選択・検索・リンクは連続モードと同じ仕組みで動く。見出しはページのしおり（dl::Bookmark）から作り、
@@ -115,9 +183,9 @@ void collectBookmarks(const std::vector<dl::Item>& items, float ox, float oy, st
  * そうでなければ 1–2、3–4 … を組にする。組の先のページを横組みは左、縦組みは右に置く（読む順）。単独の 1 ページ目は
  * 綴じ目の反対側（横組みは右、縦組みは左）、組で余った最後のページは先の側に置く
  */
-void layoutPaged(Document& d, bool spread, bool cover) {
+void layoutPaged(Document& d, bool spread, bool cover, bool headerFileName) {
     const auto t0 = Clock::now();
-    std::vector<page::Page> pages = d.conv->layout();
+    std::vector<page::Page> pages = layoutPages(*d.conv, d.path, headerFileName);
     d.layoutMs = msSince(t0);
     page::ContinuousDocument doc;
     float maxW = 0.0f, maxH = 0.0f;
@@ -127,6 +195,13 @@ void layoutPaged(Document& d, bool spread, bool cover) {
     }
     spread = spread && maxH > maxW && pages.size() > 1;
     const bool rtl = d.baseMaster.writingMode != WritingMode::HorizontalTb;
+    // 縦組み（右から左）を 1 ページずつ見るなら、ページを右から左へ並べて横へ送る（縦組みの連続表示と同じ座標。
+    // ブロックの局所座標は x ∈ [−幅, 0]、位置は右端からの距離）。見開きは段を縦に並べる
+    const bool row = !spread && d.baseMaster.writingMode == WritingMode::VerticalRl;
+    if (row) {
+        layoutPagedRow(d, pages, maxH);
+        return;
+    }
     const float docW = (spread ? 2.0f * maxW : maxW) + 2.0f * kPageGap;
     const float mid = docW * 0.5f;
 
@@ -203,13 +278,19 @@ LoadOptions optionsForPath(const std::string& path, const LoadOptions& lo) {
     r.overrides.set("encoding", md::Value::makeString(lo.textEncoding));
     const bool vertical = lo.textWriting != "horizontal";
     r.overrides.set("writing", md::Value::makeString(vertical ? "vertical" : "horizontal"));
+    // .txt の書字方向はテキストの設定で決める（表示ごとの本文の書字方向は効かせない）
+    for (md::Value* m : {&r.scrollOverrides, &r.pageOverrides}) {
+        auto& v = m->map;
+        v.erase(std::remove_if(v.begin(), v.end(), [](const auto& kv) { return kv.first == "writing"; }), v.end());
+    }
     return r;
 }
 
 md::Value effectiveOverrides(const LoadOptions& lo) {
     md::Value ov = lo.overrides;
-    if (lo.paged && lo.pageOverrides.isMap()) {
-        for (const auto& [k, v] : lo.pageOverrides.map) ov.set(k, v);
+    const md::Value& mode = lo.paged ? lo.pageOverrides : lo.scrollOverrides;
+    if (mode.isMap()) {
+        for (const auto& [k, v] : mode.map) ov.set(k, v);
     }
     return ov;
 }
@@ -217,7 +298,7 @@ md::Value effectiveOverrides(const LoadOptions& lo) {
 /// 全文を組み直す（幅を変えたとき。シェイピングはキャッシュから）
 void relayoutFull(Document& d, const LoadOptions& lo) {
     if (d.paged) {
-        layoutPaged(d, lo.spread, lo.spreadCover);   // ページは判型の大きさで組むので、窓の幅には従わない
+        layoutPaged(d, lo.spread, lo.spreadCover, lo.headerFileName);   // ページは判型の大きさで組むので、窓の幅には従わない
         return;
     }
     const page::PageMaster master = masterFor(d.baseMaster, lo);
@@ -315,7 +396,7 @@ Document loadDocument(const std::string& path, const LoadOptions& loIn) {
 
     d.baseMaster = d.conv->pageSequence().master;
     if (lo.paged) {
-        layoutPaged(d, lo.spread, lo.spreadCover);
+        layoutPaged(d, lo.spread, lo.spreadCover, lo.headerFileName);
         return d;
     }
     // 連続モードは 1 段だけ（段組の文書はページ表示で見る）。縦組み（右から左）は縦組みのまま横へ送る
@@ -340,7 +421,7 @@ std::string exportPdf(const std::string& path, const LoadOptions& lo, const std:
         const auto abs = std::filesystem::absolute(std::filesystem::u8path(path));
         md::Converter conv(md::Options{}, pathString(abs.parent_path()), ov, md::Safety::untrusted());
         conv.convert(md);
-        const std::vector<page::Page> pages = conv.layout();
+        const std::vector<page::Page> pages = layoutPages(conv, path, plo.headerFileName);
         backend::PdfWriter w;
         if (!conv.options().title.empty()) w.setTitle(conv.options().title);
         if (!conv.options().author.empty()) w.setAuthor(conv.options().author);
