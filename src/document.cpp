@@ -5,7 +5,9 @@
 #include <stdexcept>
 
 #include "typeset/backend/pdf_writer.hpp"
+#include "typeset/text/encoding.hpp"
 #include "typeset/view/document_text.hpp"
+#include "library.hpp"
 
 namespace mdyomu {
 
@@ -170,6 +172,21 @@ void layoutPaged(Document& d, bool spread, bool cover) {
 
 } // namespace
 
+LoadOptions optionsForPath(const std::string& path, const LoadOptions& lo) {
+    if (!isTextFile(std::filesystem::u8path(path))) return lo;
+    LoadOptions r = lo;
+    r.overrides.set("format", md::Value::makeString(lo.textFormat == "plain" ? "plain" : "text"));
+    r.overrides.set("encoding", md::Value::makeString(lo.textEncoding));
+    const bool vertical = lo.textWriting != "horizontal";
+    r.overrides.set("writing", md::Value::makeString(vertical ? "vertical" : "horizontal"));
+    if (r.pageOverrides.isMap()) {   // Markdown 用の書字方向の設定は効かせない
+        auto& m = r.pageOverrides.map;
+        m.erase(std::remove_if(m.begin(), m.end(), [](const auto& kv) { return kv.first == "writing"; }), m.end());
+    }
+    if (vertical) r.paged = true;
+    return r;
+}
+
 md::Value effectiveOverrides(const LoadOptions& lo) {
     md::Value ov = lo.overrides;
     if (lo.paged && lo.pageOverrides.isMap()) {
@@ -256,8 +273,10 @@ double relayoutVisible(Document& d, const LoadOptions& lo, double y0, double y1)
     return ms;
 }
 
-Document loadDocument(const std::string& path, const LoadOptions& lo) {
+Document loadDocument(const std::string& path, const LoadOptions& loIn) {
+    const LoadOptions lo = optionsForPath(path, loIn);
     Document d;
+    d.text = isTextFile(std::filesystem::u8path(path));
     d.path = pathString(std::filesystem::absolute(std::filesystem::u8path(path)));
     std::string md;
     if (!md::readFileBytes(path, md)) throw std::runtime_error("cannot read " + path);
@@ -270,6 +289,7 @@ Document loadDocument(const std::string& path, const LoadOptions& lo) {
     d.conv->convert(md);
     d.convertMs = msSince(t0);
     for (const std::string& w : d.conv->warnings()) logError("mdyomu: warning: " + w);
+    if (const auto enc = d.conv->sourceEncoding()) d.encoding = text::encodingName(*enc);
 
     d.baseMaster = d.conv->pageSequence().master;
     if (lo.paged) {
@@ -286,7 +306,7 @@ Document loadDocument(const std::string& path, const LoadOptions& lo) {
 
 std::string exportPdf(const std::string& path, const LoadOptions& lo, const std::string& out) {
     try {
-        LoadOptions plo = lo;
+        LoadOptions plo = optionsForPath(path, lo);
         plo.paged = true;
         md::Value ov = effectiveOverrides(plo);
         // ビューワー向けの既定（リンクの URL を脚注に落とさない・色を付ける）は外して、文書の設定のまま PDF にする

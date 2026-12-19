@@ -42,6 +42,9 @@ type State = {
   pageLast: number;      // 見開きで見ている段の最後のページ
   spread: boolean;       // 見開きの設定
   spreadActive: boolean; // 見開きで並べている（縦置きの判型のときだけ）
+  text: boolean;         // プレーンテキスト（.txt）を開いている
+  encoding: string;      // .txt の文字コード（判定したもの）
+  textEncoding: string;  // .txt の文字コードの選択（auto = 判定）
 };
 
 type FindItem = { pre: string; hit: string; post: string };   // 当たりと前後の文字
@@ -53,6 +56,7 @@ type Find = {
 type Settings = {
   lang: string; theme: string; font: string; size: number; lineHeight: number;
   view: string; writing: string; paper: string; spread: boolean; spreadCover: boolean;
+  textFormat: string; textWriting: string;
 };
 
 type Command =
@@ -84,9 +88,11 @@ const initial: State = {
   title: "", zoom: 100, reflow: false, canBack: false, canForward: false,
   sidebar: true, sidebarWidth: 260, toc: [], current: -1, tab: "toc", folder: "", files: [], recent: [],
   progress: 0, status: "", lang: "ja", theme: "light", settingsOpen: false,
-  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false, spreadCover: true },
+  settings: { lang: "auto", theme: "light", font: "auto", size: 0, lineHeight: 0, view: "scroll", writing: "auto", paper: "auto", spread: false, spreadCover: true,
+              textFormat: "text", textWriting: "vertical" },
   find: { open: false, query: "", preedit: "", count: 0, current: -1, list: false, items: [], ignoreCase: true },
   paged: false, page: 0, pages: 0, pageLast: 0, spread: false, spreadActive: false,
+  text: false, encoding: "", textEncoding: "auto",
 };
 
 // UI の言語（アプリが決めた lang に従う）
@@ -311,15 +317,17 @@ function Choice(props: {
 
 const PANEL_W = 600;
 const PANEL_H = 670;
+const TEXT_H = 210;   // .txt を開いているときに足す項目の高さ
 
 function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
   const s = props.s;
   const set = (key: string) => (value: string | number) => props.send({ type: "set", key, value });
   const doc = () => tr("文書のまま", "Document");
   // 窓が低ければダイアログを窓に収め、中身をホイールでスクロールする
-  const panelH = () => Math.min(PANEL_H, s().height - 16);
+  const fullH = () => PANEL_H + (s().text ? TEXT_H : 0);
+  const panelH = () => Math.min(fullH(), s().height - 16);
   const [scroll, setScroll] = createSignal(0);
-  const maxScroll = () => Math.max(0, PANEL_H - panelH());
+  const maxScroll = () => Math.max(0, fullH() - panelH());
   onScroll((e) => {
     if (!s().settingsOpen) return false;
     setScroll(Math.min(Math.max(0, scroll() + e.dy), maxScroll()));
@@ -353,6 +361,19 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
             <Text class="text-sm text-white">{tr("閉じる", "Close")}</Text>
           </View>
         </View>
+        <Show when={s().text}>
+          <Choice label={tr("テキストの読み方（.txt）", "Text files (.txt)")} value={s().settings.textFormat} onPick={set("textFormat")}
+                  options={[{ label: tr("ルビ・傍点などを読む", "Read ruby and marks"), value: "text" },
+                            { label: tr("プレーンテキスト", "Plain text"), value: "plain" }]} />
+          <Choice label={tr("テキストの書字方向（.txt）", "Text direction (.txt)")} value={s().settings.textWriting} onPick={set("textWriting")}
+                  options={[{ label: tr("縦書き（ページ）", "Vertical (pages)"), value: "vertical" },
+                            { label: tr("横書き", "Horizontal"), value: "horizontal" }]} />
+          <Choice label={tr("この文書の文字コード", "Encoding of this file") + (s().encoding ? ` — ${s().encoding}` : "")}
+                  value={s().textEncoding} onPick={set("textEncoding")}
+                  options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "UTF-8", value: "utf-8" },
+                            { label: "Shift_JIS", value: "shift_jis" }, { label: "UTF-16 LE", value: "utf-16le" },
+                            { label: "UTF-16 BE", value: "utf-16be" }]} />
+        </Show>
         <Choice label={tr("表示", "View")} value={s().settings.view} onPick={set("view")}
                 options={[{ label: tr("連続（窓の幅で組む）", "Scroll (fit to window)"), value: "scroll" },
                           { label: tr("ページ", "Pages"), value: "page" }]} />
@@ -508,7 +529,15 @@ function App() {
     all.push({ side: "left", prio: 6, key: "reload", label: tr("読み直す", "Reload"), onPress: () => send({ type: "reload" }) });
     if (v.canBack) all.push({ side: "left", prio: 1, key: "back", label: tr("← 戻る", "← Back"), onPress: () => send({ type: "back" }) });
     if (v.canForward) all.push({ side: "left", prio: 2, key: "forward", label: tr("進む →", "Forward →"), onPress: () => send({ type: "forward" }) });
-    all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
+    // .txt の縦書きはいつもページで組むので、表示の切り替えは出さない
+    const textVertical = v.text && v.settings.textWriting === "vertical";
+    if (!textVertical) all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
+    if (v.text) {
+      all.push({ side: "right", prio: 8, key: "textWriting", label: textVertical ? tr("横書き", "Horizontal") : tr("縦書き", "Vertical"),
+                 onPress: () => send({ type: "set", key: "textWriting", value: textVertical ? "horizontal" : "vertical" }) });
+      all.push({ side: "right", prio: 9, key: "textFormat", label: tr("プレーン", "Plain"), active: v.settings.textFormat === "plain",
+                 onPress: () => send({ type: "set", key: "textFormat", value: v.settings.textFormat === "plain" ? "text" : "plain" }) });
+    }
     if (v.paged) all.push({ side: "right", prio: 5, key: "spread", label: tr("見開き", "Spread"), active: v.spread, onPress: () => send({ type: "spread" }) });
     else all.push({ side: "right", prio: 5, key: "reflow", label: tr("リフロー", "Reflow"), active: v.reflow, onPress: () => send({ type: "reflow" }) });
     all.push({ side: "right", prio: 3, key: "find", label: tr("検索", "Find"), onPress: () => send({ type: "find", open: !v.find.open, clear: false }) });

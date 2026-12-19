@@ -33,7 +33,14 @@ struct LoadOptions {
     bool spread = false;        ///< ページ表示を見開きにする（縦置きの判型のときだけ）
     bool spreadCover = true;    ///< 見開きで 1 ページ目を単独にする（本の並び）。false なら 1–2、3–4 … と組む
     typeset::md::Value pageOverrides = typeset::md::Value::makeMap();   ///< ページで組むときだけ足す設定（writing・paper）
+    // プレーンテキスト（.txt）だけに効く設定。縦書きは連続表示では組めないので、ページ表示で組む
+    std::string textFormat = "text";        ///< text（ルビ・傍点などの記法を読む）/ plain（そのまま）
+    std::string textWriting = "vertical";   ///< vertical / horizontal
+    std::string textEncoding = "auto";      ///< auto / utf-8 / shift_jis / utf-16le / utf-16be（文書ごとに選び直す）
 };
+
+/// path の文書を組むときの設定（.txt ならテキストの設定を overrides に入れ、縦書きならページ表示にする）
+LoadOptions optionsForPath(const std::string& path, const LoadOptions& lo);
 
 constexpr float kPageGap = 16.0f;   ///< ページ表示のページの間（pt）
 
@@ -48,6 +55,8 @@ struct Document {
     bool interim = false;
     bool paged = false;                                ///< ページ単位で組んだ（ブロック 1 つ = 1 ページ）
     int pageCount = 0;
+    bool text = false;                                 ///< プレーンテキスト（.txt）
+    std::string encoding;                              ///< .txt の文字コード（判定したもの、または選んだもの）
     bool spread = false;                               ///< 見開きで並べた（縦組みなら右から左へ）
     std::vector<int> rowFirstPage;                     ///< ブロック（段）ごとの最初のページ（0 始まり）                              ///< 見えている所だけ組み直した途中の文書（ほかは推定の高さの空箱）
     size_t items = 0;
