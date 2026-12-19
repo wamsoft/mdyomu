@@ -27,14 +27,28 @@ struct Settings {
     std::string theme = "light"; ///< light / sepia / dark
     std::string font = "auto";   ///< 本文の書体: auto（文書のまま）/ serif / sans
     std::string view = "scroll"; ///< 表示: scroll（連続。窓の幅で組む）/ page（ページ単位）
-    std::string writing = "auto";///< ページ表示の書字方向: auto（文書のまま）/ horizontal / vertical
+    // 本文の設定は連続表示とページ表示で別に持つ（size・lineHeight・font・writing は連続表示、page* はページ表示と PDF）
+    std::string writing = "auto";///< 書字方向: auto（文書のまま）/ horizontal / vertical
     bool spread = false;         ///< ページ表示を見開きにする（縦置きの判型のとき）
     bool spreadCover = true;     ///< 見開きで 1 ページ目を単独にする（false なら 1 ページ目から組にする）
-    std::string paper = "auto";  ///< ページ表示の判型: auto（文書のまま）/ A4 / A5 / B6 / 文庫
+    std::string paper = "auto";  ///< ページ表示の判型: auto（文書のまま）/ A4 / A5 / B5 / B6 / 文庫 / 新書
+    int margin = 0;              ///< ページ表示の余白（mm。四方とも。0 = 文書のまま）
+    std::string pageWriting = "auto";  ///< ページ表示の書字方向（writing と同じ値）
+    std::string pageFont = "auto";     ///< ページ表示の本文の書体（font と同じ値）
+    double pageSize = 0.0;             ///< ページ表示の文字の大きさ（pt。0 = 文書のまま）
+    double pageLineHeight = 0.0;       ///< ページ表示の行の高さ（0 = 文書のまま）
+    int columns = 0;             ///< ページ表示の段数（1〜3。0 = 文書のまま）
+    std::string header = "auto"; ///< 柱（題名。無ければファイル名）: auto（文書のまま）/ on / off
+    std::string folio = "auto";  ///< ノンブル: auto（文書のまま）/ on / off
     double size = 0.0;           ///< 本文の文字の大きさ（pt。0 = 文書のまま）
     double lineHeight = 0.0;     ///< 行の高さ（文字の大きさに対する比。0 = 文書のまま）
     std::string textFormat = "text";       ///< .txt の読み方: text（ルビ・傍点などの記法を読む）/ plain（そのまま）
-    std::string textWriting = "vertical";  ///< .txt の書字方向: vertical（ページ表示で組む）/ horizontal
+    std::string textWriting = "vertical";  ///< .txt の書字方向: vertical / horizontal
+    bool autoEnglish = true;     ///< .txt: 英字の続きを英語として組む
+    bool verticalQuotes = true;  ///< .txt の縦書き: 和文の “ ” を 〝 〟 で組む
+    int tcyDigits = 2;           ///< .txt の縦書き: この桁数までの半角数字を縦中横にする（0〜4）
+    int uprightCapitals = 0;     ///< .txt の縦書き: この字数までの大文字の略語を立てる（0〜6）
+    bool dpiScale = true;        ///< OS の表示の倍率に合わせる（--no-dpi-scale・--scale があればそちら）
     float zoom = 1.0f;           ///< 拡大率
     bool sidebar = true;         ///< 左の欄を出す
 
@@ -52,6 +66,8 @@ public:
     /// 前回の状態（最近使ったもの・フォルダ・タブ）を読む。prefDir が空なら読まない・書かない（スナップショット）
     void load(const std::filesystem::path& prefDir);
     void save() const;
+    /// 設定ファイル（state.json）のパス。読み書きしないときは空
+    const std::filesystem::path& prefFile() const { return prefFile_; }
 
     /// フォルダを開いて、裏で走査を始める（一覧は applyScan で入る）。開けなければ false
     bool setFolder(const std::filesystem::path& dir);

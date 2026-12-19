@@ -6,6 +6,7 @@
 
 #include "typeset/backend/pdf_writer.hpp"
 #include "typeset/text/encoding.hpp"
+#include "typeset/text/utf.hpp"
 #include "typeset/view/document_text.hpp"
 #include "library.hpp"
 
@@ -66,6 +67,20 @@ page::PageMaster masterFor(const page::PageMaster& base, const LoadOptions& lo) 
 
 namespace {
 
+/**
+ * ページに組む。headerFileName なら、題名の無い文書の柱（"{title}"）をファイル名にする（kakupad と同じ）
+ */
+std::vector<page::Page> layoutPages(md::Converter& conv, const std::string& path, bool headerFileName) {
+    page::PageSequence seq = conv.pageSequence();
+    if (headerFileName && conv.options().title.empty() && seq.master.header) {
+        const std::u16string name = text::utf8ToUtf16(pathString(std::filesystem::u8path(path).stem()));
+        for (inl::InlineRun& r : seq.master.header->para.runs) {
+            for (size_t at; (at = r.text.find(u"{title}")) != std::u16string::npos;) r.text.replace(at, 7, name);
+        }
+    }
+    return conv.layout(seq);
+}
+
 /// 版面の行の長さ（横組みは幅、縦組みは高さ）
 float lineLengthOf(const page::PageMaster& m) {
     return verticalMaster(m) ? m.size.h - m.margin.top - m.margin.bottom : m.size.w - m.margin.inner - m.margin.outer;
@@ -115,9 +130,9 @@ void collectBookmarks(const std::vector<dl::Item>& items, float ox, float oy, st
  * そうでなければ 1–2、3–4 … を組にする。組の先のページを横組みは左、縦組みは右に置く（読む順）。単独の 1 ページ目は
  * 綴じ目の反対側（横組みは右、縦組みは左）、組で余った最後のページは先の側に置く
  */
-void layoutPaged(Document& d, bool spread, bool cover) {
+void layoutPaged(Document& d, bool spread, bool cover, bool headerFileName) {
     const auto t0 = Clock::now();
-    std::vector<page::Page> pages = d.conv->layout();
+    std::vector<page::Page> pages = layoutPages(*d.conv, d.path, headerFileName);
     d.layoutMs = msSince(t0);
     page::ContinuousDocument doc;
     float maxW = 0.0f, maxH = 0.0f;
@@ -203,13 +218,19 @@ LoadOptions optionsForPath(const std::string& path, const LoadOptions& lo) {
     r.overrides.set("encoding", md::Value::makeString(lo.textEncoding));
     const bool vertical = lo.textWriting != "horizontal";
     r.overrides.set("writing", md::Value::makeString(vertical ? "vertical" : "horizontal"));
+    // .txt の書字方向はテキストの設定で決める（表示ごとの本文の書字方向は効かせない）
+    for (md::Value* m : {&r.scrollOverrides, &r.pageOverrides}) {
+        auto& v = m->map;
+        v.erase(std::remove_if(v.begin(), v.end(), [](const auto& kv) { return kv.first == "writing"; }), v.end());
+    }
     return r;
 }
 
 md::Value effectiveOverrides(const LoadOptions& lo) {
     md::Value ov = lo.overrides;
-    if (lo.paged && lo.pageOverrides.isMap()) {
-        for (const auto& [k, v] : lo.pageOverrides.map) ov.set(k, v);
+    const md::Value& mode = lo.paged ? lo.pageOverrides : lo.scrollOverrides;
+    if (mode.isMap()) {
+        for (const auto& [k, v] : mode.map) ov.set(k, v);
     }
     return ov;
 }
@@ -217,7 +238,7 @@ md::Value effectiveOverrides(const LoadOptions& lo) {
 /// 全文を組み直す（幅を変えたとき。シェイピングはキャッシュから）
 void relayoutFull(Document& d, const LoadOptions& lo) {
     if (d.paged) {
-        layoutPaged(d, lo.spread, lo.spreadCover);   // ページは判型の大きさで組むので、窓の幅には従わない
+        layoutPaged(d, lo.spread, lo.spreadCover, lo.headerFileName);   // ページは判型の大きさで組むので、窓の幅には従わない
         return;
     }
     const page::PageMaster master = masterFor(d.baseMaster, lo);
@@ -315,7 +336,7 @@ Document loadDocument(const std::string& path, const LoadOptions& loIn) {
 
     d.baseMaster = d.conv->pageSequence().master;
     if (lo.paged) {
-        layoutPaged(d, lo.spread, lo.spreadCover);
+        layoutPaged(d, lo.spread, lo.spreadCover, lo.headerFileName);
         return d;
     }
     // 連続モードは 1 段だけ（段組の文書はページ表示で見る）。縦組み（右から左）は縦組みのまま横へ送る
@@ -340,7 +361,7 @@ std::string exportPdf(const std::string& path, const LoadOptions& lo, const std:
         const auto abs = std::filesystem::absolute(std::filesystem::u8path(path));
         md::Converter conv(md::Options{}, pathString(abs.parent_path()), ov, md::Safety::untrusted());
         conv.convert(md);
-        const std::vector<page::Page> pages = conv.layout();
+        const std::vector<page::Page> pages = layoutPages(conv, path, plo.headerFileName);
         backend::PdfWriter w;
         if (!conv.options().title.empty()) w.setTitle(conv.options().title);
         if (!conv.options().author.empty()) w.setAuthor(conv.options().author);

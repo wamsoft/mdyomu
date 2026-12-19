@@ -17,6 +17,8 @@ struct AppOptions {
     std::string prefDir;         ///< 状態（state.json）を置くフォルダ（空 = SDL_GetPrefPath。配置版は portable.txt の隣の settings/）
     std::string find;            ///< 起動時に検索する文字列
     bool findList = false;       ///< 起動時に検索結果の一覧を出す
+    std::vector<std::pair<std::string, std::string>> settings;   ///< 起動時に変える設定（--setting KEY=VALUE。保存しない画面の確認用）
+    std::string settingsTab;     ///< 起動時に設定のダイアログをこのタブで出す（view / page / text / system。スナップショット用）
     std::string lang;            ///< UI の言語（auto / ja / en。空 = 設定のまま）
     std::string theme;           ///< 配色（light / sepia / dark。空 = 設定のまま）
     bool page = false;           ///< ページ単位で表示する

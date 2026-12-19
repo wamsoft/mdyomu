@@ -56,9 +56,13 @@ bool isDocumentFile(const fs::path& p) { return isMarkdownFile(p) || isTextFile(
 
 json Settings::toJson() const {
     return json{{"lang", lang}, {"theme", theme}, {"font", font}, {"view", view}, {"writing", writing}, {"paper", paper}, {"spread", spread}, {"spreadCover", spreadCover},
+                {"pageWriting", pageWriting}, {"pageFont", pageFont}, {"pageSize", pageSize}, {"pageLineHeight", pageLineHeight},
+                {"margin", margin}, {"columns", columns}, {"header", header}, {"folio", folio},
                 {"size", size},
                 {"lineHeight", lineHeight}, {"zoom", zoom}, {"sidebar", sidebar},
-                {"textFormat", textFormat}, {"textWriting", textWriting}};
+                {"textFormat", textFormat}, {"textWriting", textWriting}, {"autoEnglish", autoEnglish},
+                {"verticalQuotes", verticalQuotes}, {"tcyDigits", tcyDigits}, {"uprightCapitals", uprightCapitals},
+                {"dpiScale", dpiScale}};
 }
 
 void Settings::fromJson(const json& j) {
@@ -74,7 +78,20 @@ void Settings::fromJson(const json& j) {
     pick("font", font, {"auto", "serif", "sans"});
     pick("view", view, {"scroll", "page"});
     pick("writing", writing, {"auto", "horizontal", "vertical"});
-    pick("paper", paper, {"auto", "A4", "A5", "B6", "文庫"});
+    // 本文の設定を分ける前の設定ファイルは、連続表示の本文の設定をページ表示にも使う
+    if (!j.contains("pageWriting")) pageWriting = j.value("writing", pageWriting);
+    if (!j.contains("pageFont")) pageFont = j.value("font", pageFont);
+    if (!j.contains("pageSize") && j.contains("size") && j["size"].is_number()) pageSize = j["size"].get<double>();
+    if (!j.contains("pageLineHeight") && j.contains("lineHeight") && j["lineHeight"].is_number()) pageLineHeight = j["lineHeight"].get<double>();
+    pick("pageWriting", pageWriting, {"auto", "horizontal", "vertical"});
+    pick("pageFont", pageFont, {"auto", "serif", "sans"});
+    if (j.contains("pageSize") && j["pageSize"].is_number()) pageSize = j["pageSize"].get<double>();
+    if (j.contains("pageLineHeight") && j["pageLineHeight"].is_number()) pageLineHeight = j["pageLineHeight"].get<double>();
+    pageSize = std::clamp(pageSize, 0.0, 40.0);
+    pageLineHeight = std::clamp(pageLineHeight, 0.0, 4.0);
+    pick("paper", paper, {"auto", "A4", "A5", "B5", "B6", "文庫", "新書"});
+    pick("header", header, {"auto", "on", "off"});
+    pick("folio", folio, {"auto", "on", "off"});
     pick("textFormat", textFormat, {"text", "plain"});
     pick("textWriting", textWriting, {"vertical", "horizontal"});
     size = std::clamp(j.value("size", size), 0.0, 40.0);
@@ -83,6 +100,20 @@ void Settings::fromJson(const json& j) {
     sidebar = j.value("sidebar", sidebar);
     spread = j.value("spread", spread);
     spreadCover = j.value("spreadCover", spreadCover);
+    // 型の違う値は読まない（壊れた設定ファイルで落ちない）
+    auto num = [&](const char* key, int& v, int lo, int hi) {
+        if (j.contains(key) && j[key].is_number()) v = std::clamp(j[key].get<int>(), lo, hi);
+    };
+    auto flag = [&](const char* key, bool& v) {
+        if (j.contains(key) && j[key].is_boolean()) v = j[key].get<bool>();
+    };
+    num("margin", margin, 0, 50);
+    num("columns", columns, 0, 3);
+    num("tcyDigits", tcyDigits, 0, 4);
+    num("uprightCapitals", uprightCapitals, 0, 6);
+    flag("autoEnglish", autoEnglish);
+    flag("verticalQuotes", verticalQuotes);
+    flag("dpiScale", dpiScale);
 }
 
 void Library::load(const fs::path& prefDir) {

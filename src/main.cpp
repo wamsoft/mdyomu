@@ -57,7 +57,9 @@ const char* kUsage =
     "  --notes MODE          脚注の置き方: end（文末注。既定）/ section（節末注）/ none（置かない）\n"
     "  --snapshot PNG        窓を出さずに 1 画面（UI 込み）を PNG にする\n"
     "  --view WxH            --snapshot の窓の大きさ（ポイント。既定 1280x800）\n"
-    "  --scroll PT           --snapshot の表示位置（文書の上端からの pt）\n";
+    "  --scroll PT           --snapshot の表示位置（文書の始端からの pt。縦書きは右端から）\n"
+    "  --setting KEY=VALUE   --snapshot の設定を 1 つ変える（設定のダイアログと同じ名前。繰り返せる）\n"
+    "  --settings-tab TAB    設定のダイアログをこのタブで出す（view / page / text / system）\n";
 
 /// data/（UI のパッケージとフォント）のあるフォルダを探す: 実行ファイルの場所とその親（ビルドフォルダから動かすとき）。
 /// 今のフォルダは見ない（.md を関連付けで開くと今のフォルダが文書のフォルダになることがあり、そこに置かれた
@@ -101,6 +103,13 @@ int run(int argc, char** argv) {
             o.zoom = static_cast<float>(std::atof(need("--zoom").c_str()));
         } else if (a == "--find-list") {
             o.findList = true;
+        } else if (a == "--setting") {
+            const std::string kv = need("--setting");
+            const size_t eq = kv.find('=');
+            if (eq == std::string::npos) throw std::runtime_error("--setting needs KEY=VALUE");
+            o.settings.emplace_back(kv.substr(0, eq), kv.substr(eq + 1));
+        } else if (a == "--settings-tab") {
+            o.settingsTab = need("--settings-tab");
         } else if (a == "--page") {
             o.page = true;
         } else if (a == "--spread" || a == "--spread-pair") {

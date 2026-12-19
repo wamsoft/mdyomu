@@ -103,7 +103,7 @@ fs::file_time_type mtimeOf(const std::string& path) {
 
 class App {
 public:
-    explicit App(const AppOptions& o) : opt_(o), lo_(o.load) {}
+    explicit App(const AppOptions& o) : opt_(o), dpiGiven_(!o.dpiScale || o.forceScale > 0.0f), lo_(o.load) {}
     ~App() { shutdown(); }
 
     int run();
@@ -120,6 +120,8 @@ private:
     void refreshFiles();                           // UI へ送るファイルの一覧を作り直す
     void relayout(const LoadOptions& next, int kind);   // 0 = 読み直す、1 = 全文、2 = 見えている所だけ
     void checkReflow();
+    /// OS の倍率の設定をコマンドライン（--no-dpi-scale・--scale）が決めている
+    bool dpiLocked() const { return dpiGiven_; }
     void openLink(const std::string& href);
     void jumpTo(double y);                         // 文書内で飛ぶ（戻る履歴に積む）
     void updateHeadings();                         // 組み直したら目次と見出しの位置を作り直す
@@ -153,9 +155,11 @@ private:
     bool saveSnapshot(const std::string& path);
 
     AppOptions opt_;
+    bool dpiGiven_ = false;            // --no-dpi-scale か --scale があった（設定の「OS の倍率に合わせる」は効かない）
     md::Value baseOverrides_;          // コマンドラインの上書き（設定はこの上に足す）
     std::string lang_ = "ja";          // UI の言語（設定の auto を OS の言語で決めたもの）
     bool settingsOpen_ = false;        // 設定のダイアログを出している（ポインタはすべて UI へ）
+    std::string settingsTab_ = "view"; // 設定のダイアログのタブ: view / page / text / system
     bool debug_ = SDL_getenv("MDYOMU_DEBUG") != nullptr;
     LoadOptions lo_;
     Document doc_;
@@ -810,6 +814,10 @@ json App::uiState() const {
                 {"lang", lang_},
                 {"theme", lib_.settings.theme},
                 {"settingsOpen", settingsOpen_},
+                {"settingsTab", settingsTab_},
+                {"settingsPath", lib_.prefFile().empty() ? std::string() : pathString(lib_.prefFile())},
+                {"version", MDYOMU_VERSION},
+                {"dpiLocked", dpiLocked()},
                 {"find", findState()},
                 {"paged", doc_.paged},
                 {"page", pageNo},
@@ -909,6 +917,9 @@ void App::handleCommand(const json& c) {
     } else if (type == "settings") {
         settingsOpen_ = c.contains("open") ? c.value("open", false) : !settingsOpen_;
         hoverHref_.clear();
+    } else if (type == "settingsTab") {
+        const std::string t = c.value("tab", "");
+        if (t == "view" || t == "page" || t == "text" || t == "system") settingsTab_ = t;
     } else if (type == "set") {
         // 設定を 1 つ変える: {key, value}
         Settings& st = lib_.settings;
@@ -930,8 +941,36 @@ void App::handleCommand(const json& c) {
         }
         else if (key == "size" && v.is_number()) { st.size = v.get<double>(); doc = true; }
         else if (key == "lineHeight" && v.is_number()) { st.lineHeight = v.get<double>(); doc = true; }
+        else if (key == "pageWriting" && v.is_string()) { st.pageWriting = v.get<std::string>(); doc = true; }
+        else if (key == "pageFont" && v.is_string()) { st.pageFont = v.get<std::string>(); doc = true; }
+        else if (key == "pageSize" && v.is_number()) { st.pageSize = v.get<double>(); doc = true; }
+        else if (key == "pageLineHeight" && v.is_number()) { st.pageLineHeight = v.get<double>(); doc = true; }
         else if (key == "textFormat" && v.is_string()) { st.textFormat = v.get<std::string>(); doc = true; }
         else if (key == "textWriting" && v.is_string()) { st.textWriting = v.get<std::string>(); doc = true; }
+        else if (key == "margin" && v.is_number()) { st.margin = v.get<int>(); doc = true; }
+        else if (key == "columns" && v.is_number()) { st.columns = v.get<int>(); doc = true; }
+        else if (key == "header" && v.is_string()) { st.header = v.get<std::string>(); doc = true; }
+        else if (key == "folio" && v.is_string()) { st.folio = v.get<std::string>(); doc = true; }
+        else if (key == "autoEnglish" && v.is_boolean()) { st.autoEnglish = v.get<bool>(); doc = true; }
+        else if (key == "verticalQuotes" && v.is_boolean()) { st.verticalQuotes = v.get<bool>(); doc = true; }
+        else if (key == "tcyDigits" && v.is_number()) { st.tcyDigits = v.get<int>(); doc = true; }
+        else if (key == "uprightCapitals" && v.is_number()) { st.uprightCapitals = v.get<int>(); doc = true; }
+        else if (key == "dpiScale" && v.is_boolean() && !dpiLocked()) {
+            st.dpiScale = v.get<bool>();
+            opt_.dpiScale = st.dpiScale;
+            updateSize();
+            checkReflow();
+        }
+        else if (key == "reset") {
+            // すべての設定を既定に戻す（最近使ったもの・フォルダは残す）。拡大率と左の欄も戻す
+            st = Settings{};
+            if (!dpiLocked()) opt_.dpiScale = st.dpiScale;
+            v_.zoom = st.zoom;
+            sidebar_ = st.sidebar;
+            lo_.textEncoding = "auto";
+            updateSize();
+            doc = true;
+        }
         else if (key == "textEncoding" && v.is_string()) {
             // 文書ごと（設定には残さない）
             const std::string e = v.get<std::string>();
@@ -1252,23 +1291,43 @@ void App::applySettings(bool relayoutDoc) {
     if (tiles_) tiles_->setTheme(st.theme == "dark" ? 2 : st.theme == "sepia" ? 1 : 0);
     // 組版の設定: コマンドラインの上書きの上に設定を足す（「文書のまま」は足さない）
     md::Value ov = baseOverrides_;
-    if (st.size > 0.0) ov.set("size", md::Value::makeNumber(st.size));
-    if (st.lineHeight > 0.0) ov.set("line_height", md::Value::makeNumber(st.lineHeight));
-    if (st.font != "auto") {
-        md::Value list = md::Value::makeList();
-        list.list.push_back(md::Value::makeString(st.font));
-        ov.set("font_body", list);
-    }
-    // 書字方向は連続表示にも効かせる（縦組みは横へ送る）。判型はページ表示のときだけ（連続表示は窓に合わせて組む）
-    if (st.writing != "auto") ov.set("writing", md::Value::makeString(st.writing));
+    // 本文の設定（連続表示とページ表示で別）
+    auto body = [](md::Value& m, double size, double lineHeight, const std::string& font, const std::string& writing) {
+        if (size > 0.0) m.set("size", md::Value::makeNumber(size));
+        if (lineHeight > 0.0) m.set("line_height", md::Value::makeNumber(lineHeight));
+        if (font != "auto") {
+            md::Value list = md::Value::makeList();
+            list.list.push_back(md::Value::makeString(font));
+            m.set("font_body", list);
+        }
+        // 縦書きは連続表示でも縦に組む（横へ送る）
+        if (writing != "auto") m.set("writing", md::Value::makeString(writing));
+    };
+    md::Value sov = md::Value::makeMap();
+    body(sov, st.size, st.lineHeight, st.font, st.writing);
+    lo_.scrollOverrides = sov;
+    // テキスト（.txt）の組み方（Markdown には効かない）
+    ov.set("latin_language", md::Value::makeString(st.autoEnglish ? "en" : ""));
+    ov.set("vertical_quotes", md::Value::makeBool(st.verticalQuotes));
+    ov.set("tcy_digits", md::Value::makeNumber(st.tcyDigits));
+    ov.set("upright_capitals", md::Value::makeNumber(st.uprightCapitals));
     lo_.overrides = ov;
     // ページ表示: 判型のページを縦に並べる
     lo_.paged = st.view == "page";
     lo_.spread = st.spread;
     lo_.spreadCover = st.spreadCover;
     md::Value pov = md::Value::makeMap();
+    body(pov, st.pageSize, st.pageLineHeight, st.pageFont, st.pageWriting);
     if (st.paper != "auto") pov.set("paper", md::Value::makeString(st.paper));
+    if (st.margin > 0) pov.set("margin", md::Value::makeNumber(st.margin));
+    if (st.columns > 0) pov.set("columns", md::Value::makeNumber(st.columns));
+    // 柱は題名（無ければファイル名）、ノンブルは「ページ / 総ページ」。しないなら柱は空・ノンブルは null で消す
+    if (st.header == "on") pov.set("header", md::Value::makeString("{title}"));
+    else if (st.header == "off") pov.set("header", md::Value::makeString(""));   // null は「決めない」（題名に戻る）
+    if (st.folio == "on") pov.set("footer", md::Value::makeString("{page} / {pages}"));
+    else if (st.folio == "off") pov.set("footer", md::Value());
     lo_.pageOverrides = pov;
+    lo_.headerFileName = st.header == "on";
     lo_.textFormat = st.textFormat;
     lo_.textWriting = st.textWriting;
     const bool wasPaged = doc_.paged;
@@ -1332,6 +1391,7 @@ int App::run() {
         if (lib_.loaded) {
             if (opt_.zoom == 1.0f) v_.zoom = lib_.settings.zoom;   // コマンドラインの --zoom が先
             sidebar_ = lib_.settings.sidebar;
+            if (!dpiLocked()) opt_.dpiScale = lib_.settings.dpiScale;
             updateSize();
         }
     }
@@ -1341,6 +1401,13 @@ int App::run() {
     if (opt_.spread) lib_.settings.spread = true;
     if (opt_.spreadPair) lib_.settings.spreadCover = false;
     baseOverrides_ = opt_.load.overrides;
+    // --setting はスナップショットだけ（設定ファイルを読まない・書かないので、保存された設定を変えない）
+    for (const auto& [key, text] : snapshot ? opt_.settings : decltype(opt_.settings){}) {
+        // 値は数・真偽・文字列のどれか（設定のダイアログが送るものと同じ形）
+        json v = json::parse(text, nullptr, false);
+        if (v.is_discarded() || !(v.is_number() || v.is_boolean())) v = text;
+        handleCommand(json{{"type", "set"}, {"key", key}, {"value", v}});
+    }
     applySettings(false);
     // 既定の文書（ようこそ）は UI の言語に合わせる
     if (opt_.welcome && lang_ == "en") {
@@ -1372,6 +1439,10 @@ int App::run() {
         runSearch(false);
     }
 
+    if (!opt_.settingsTab.empty()) {
+        handleCommand(json{{"type", "settingsTab"}, {"tab", opt_.settingsTab}});
+        settingsOpen_ = true;
+    }
     if (snapshot) {
         if (doc_.view && opt_.scroll > 0.0) {
             v_.scrollY = opt_.scroll;
