@@ -11,12 +11,10 @@ namespace {
 
 /// 文書座標の矩形を画面に掛け合わせる（乗算。タイルは汚さない）
 void tint(std::vector<uint32_t>& buf, const View& v, const Document& d, const Rect& r, uint32_t rgb) {
-    const float s = v.scale();
-    const double dy = static_cast<double>(v.devTop());
-    const int x0 = std::max(0, static_cast<int>(std::floor(v.dx(d) + r.x * s)));
-    const int x1 = std::min(v.width, static_cast<int>(std::ceil(v.dx(d) + r.right() * s)));
-    const int y0 = std::max(0, static_cast<int>(std::floor(r.y * s - dy)));
-    const int y1 = std::min(v.height, static_cast<int>(std::ceil(r.bottom() * s - dy)));
+    const int x0 = std::max(0, static_cast<int>(std::floor(v.screenX(d, r.x))));
+    const int x1 = std::min(v.width, static_cast<int>(std::ceil(v.screenX(d, r.right()))));
+    const int y0 = std::max(0, static_cast<int>(std::floor(v.screenY(d, r.y))));
+    const int y1 = std::min(v.height, static_cast<int>(std::ceil(v.screenY(d, r.bottom()))));
     const uint32_t cr = (rgb >> 16) & 0xFF, cg = (rgb >> 8) & 0xFF, cb = rgb & 0xFF;
     for (int y = y0; y < y1; ++y) {
         uint32_t* row = buf.data() + static_cast<size_t>(y) * v.width;
@@ -32,7 +30,7 @@ void tint(std::vector<uint32_t>& buf, const View& v, const Document& d, const Re
 
 void drawMarks(std::vector<uint32_t>& buf, const View& v, const Document& d, const Marks& m) {
     const page::ContinuousDocument& doc = d.view->doc;
-    const double y0 = v.scrollY, y1 = v.scrollY + v.height / v.scale();
+    const double y0 = v.scrollY, y1 = v.scrollY + v.extent(d);   // 行送り方向の位置
     std::vector<Rect> rects;
     if (!m.hits.empty()) {
         // 見えているブロックの当たりだけ（当たりは文書の順に並ぶ）
@@ -57,8 +55,10 @@ void revealHit(View& v, const Document& d, const Marks& m) {
     std::vector<Rect> rects;
     view::selectionRects(d.view->doc, m.hits[m.current].start, m.hits[m.current].end, 0.0, d.contentHeight, rects);
     if (rects.empty()) return;
-    const double top = rects.front().y, bottom = rects.back().bottom();
-    const double h = v.height / v.scale();
+    // 行送り方向の位置（縦組みは右端からの距離 = −x）
+    const double top = d.vertical ? -rects.front().right() : rects.front().y;
+    const double bottom = d.vertical ? -rects.back().x : rects.back().bottom();
+    const double h = v.extent(d);
     if (top < v.scrollY || bottom > v.scrollY + h) v.scrollY = top - h * 0.3;
     v.clamp(d);
 }

@@ -30,9 +30,26 @@ void logError(const std::string& s) { std::fprintf(stderr, "%s\n", s.c_str()); }
 
 std::string Document::fileName() const { return pathString(std::filesystem::u8path(path).filename()); }
 
-/// 設定の判型の幅を置き換える
+/// 縦組み（右から左）で組む判型か（連続表示も縦組みで組む）
+static bool verticalMaster(const page::PageMaster& m) { return m.writingMode == WritingMode::VerticalRl; }
+
+/// 設定の判型の幅を置き換える（縦組みなら高さ。行の長さの向き）
 page::PageMaster masterFor(const page::PageMaster& base, const LoadOptions& lo) {
     page::PageMaster master = base;
+    if (verticalMaster(base)) {
+        if (lo.widthPt > 0.0f) master.size.h = lo.widthPt + master.margin.top + master.margin.bottom;
+        if (lo.pageHeightPt > 0.0f) {
+            // 余白が高さの 1/4 を越えないように縮める（低い窓）
+            const float side = master.margin.top + master.margin.bottom;
+            const float maxSide = lo.pageHeightPt * 0.25f;
+            if (side > maxSide && side > 0.0f) {
+                master.margin.top *= maxSide / side;
+                master.margin.bottom *= maxSide / side;
+            }
+            master.size.h = lo.pageHeightPt;
+        }
+        return master;
+    }
     if (lo.widthPt > 0.0f) master.size.w = lo.widthPt + master.margin.inner + master.margin.outer;
     if (lo.pageWidthPt > 0.0f) {
         // 余白が幅の 1/4 を越えないように縮める（狭い窓）
@@ -49,6 +66,11 @@ page::PageMaster masterFor(const page::PageMaster& base, const LoadOptions& lo) 
 
 namespace {
 
+/// 版面の行の長さ（横組みは幅、縦組みは高さ）
+float lineLengthOf(const page::PageMaster& m) {
+    return verticalMaster(m) ? m.size.h - m.margin.top - m.margin.bottom : m.size.w - m.margin.inner - m.margin.outer;
+}
+
 /// 組んだ結果を文書に入れて索引を作る
 void setLayout(Document& d, page::ContinuousDocument doc, float lineLength, bool interim) {
     auto vd = std::make_shared<ViewDoc>();
@@ -57,6 +79,8 @@ void setLayout(Document& d, page::ContinuousDocument doc, float lineLength, bool
     vd->index = view::DocumentIndex(vd->doc);
     d.indexMs = msSince(t0);
     d.pageWidth = vd->doc.pageSize.w;
+    d.pageHeight = vd->doc.pageSize.h;
+    d.vertical = !d.paged && isVertical(vd->doc.writingMode);
     d.contentHeight = vd->doc.height;
     d.lineLength = lineLength;
     d.interim = interim;
@@ -179,11 +203,6 @@ LoadOptions optionsForPath(const std::string& path, const LoadOptions& lo) {
     r.overrides.set("encoding", md::Value::makeString(lo.textEncoding));
     const bool vertical = lo.textWriting != "horizontal";
     r.overrides.set("writing", md::Value::makeString(vertical ? "vertical" : "horizontal"));
-    if (r.pageOverrides.isMap()) {   // Markdown 用の書字方向の設定は効かせない
-        auto& m = r.pageOverrides.map;
-        m.erase(std::remove_if(m.begin(), m.end(), [](const auto& kv) { return kv.first == "writing"; }), m.end());
-    }
-    if (vertical) r.paged = true;
     return r;
 }
 
@@ -207,11 +226,12 @@ void relayoutFull(Document& d, const LoadOptions& lo) {
     const auto t0 = Clock::now();
     page::ContinuousDocument doc = d.conv->layoutContinuous(master, co);
     d.layoutMs = msSince(t0);
-    setLayout(d, std::move(doc), master.size.w - master.margin.inner - master.margin.outer, false);
+    d.paged = false;
+    setLayout(d, std::move(doc), lineLengthOf(master), false);
 }
 
 /**
- * 見えている所だけ組み直す（ビューワー化検討.md §7.4）。文書座標 [y0, y1) に掛かる Flow のブロックを前の結果の再開点から
+ * 見えている所だけ組み直す（ビューワー化検討.md §7.4）。位置 [y0, y1)（行送り方向）に掛かる Flow のブロックを前の結果の再開点から
  * 新しい幅で組み、ほかのブロックは高さを推定した空箱にする（段落のあるブロックは 高さ × 旧版面幅 / 新版面幅）。
  * 全文を組み直すまでのつなぎ。組んだ時間（ms）を返す
  */
@@ -219,7 +239,8 @@ double relayoutVisible(Document& d, const LoadOptions& lo, double y0, double y1)
     if (d.paged) return 0.0;
     const page::ContinuousDocument& old = d.view->doc;
     const page::PageMaster master = masterFor(d.baseMaster, lo);
-    const float newLine = master.size.w - master.margin.inner - master.margin.outer;
+    const bool vertical = verticalMaster(master);
+    const float newLine = lineLengthOf(master);
     size_t first = static_cast<size_t>(-1), last = 0;
     for (size_t i = view::blockAt(old, y0); i < old.blocks.size() && old.blocks[i].top < y1; ++i) {
         const page::BlockResult& b = old.blocks[i];
@@ -263,12 +284,13 @@ double relayoutVisible(Document& d, const LoadOptions& lo, double y0, double y1)
             }
         }
         nb.top = pos;
-        nb.dl.page = Size{master.size.w, nb.height};
+        nb.dl.page = vertical ? Size{nb.height, master.size.h} : Size{master.size.w, nb.height};
         pos += nb.height;
         doc.blocks.push_back(std::move(nb));
     }
-    doc.height = pos + master.margin.bottom;
-    doc.pageSize = Size{master.size.w, static_cast<Pt>(doc.height)};
+    // 終端の余白（縦組みは左）
+    doc.height = pos + (vertical ? master.margin.outer : master.margin.bottom);
+    doc.pageSize = vertical ? Size{static_cast<Pt>(doc.height), master.size.h} : Size{master.size.w, static_cast<Pt>(doc.height)};
     setLayout(d, std::move(doc), newLine, true);
     return ms;
 }
@@ -296,8 +318,8 @@ Document loadDocument(const std::string& path, const LoadOptions& loIn) {
         layoutPaged(d, lo.spread, lo.spreadCover);
         return d;
     }
-    // 連続モードは横組み 1 段だけ（縦組み・段組の文書はページ表示で見る）
-    if (d.baseMaster.writingMode != WritingMode::HorizontalTb) logError("mdyomu: 縦組みはページ表示で組みます。連続表示は横組みで組みます");
+    // 連続モードは 1 段だけ（段組の文書はページ表示で見る）。縦組み（右から左）は縦組みのまま横へ送る
+    if (d.baseMaster.writingMode == WritingMode::VerticalLr) logError("mdyomu: 左から右への縦組みは、連続表示では横組みで組みます");
     if (d.baseMaster.columns != 1) logError("mdyomu: 段組はページ表示で組みます。連続表示は 1 段で組みます");
     relayoutFull(d, lo);
 

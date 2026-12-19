@@ -50,7 +50,7 @@ const char* kUsage =
     "  --find TEXT           検索して当たりを強調する\n"
     "  --lang LANG           UI の言語: auto / ja / en（既定は設定のまま、初回は OS に従う）\n"
     "  --theme THEME         配色: light / sepia / dark\n"
-    "  --page                ページ単位で表示する（縦書き・段組もこちら）\n"
+    "  --page                ページ単位で表示する（段組・見開きもこちら）\n"
     "  --spread              ページ表示を見開きにする（縦置きの判型のとき。1 ページ目は単独）\n"
     "  --spread-pair         見開きを 1 ページ目から組にする（1–2、3–4 …）\n"
     "  --export-pdf PDF      窓を出さずに PDF に書き出して終わる（ページ表示の設定で）\n"
