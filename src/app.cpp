@@ -297,7 +297,8 @@ bool App::open(const std::string& path) {
         LoadOptions next = lo_;
         if (v_.reflow && v_.width > 0) {
             next.widthPt = 0.0f;
-            next.pageWidthPt = v_.width / v_.scale();
+            next.pageWidthPt = v_.width / v_.scale();     // 横組みの文書は窓の幅に
+            next.pageHeightPt = v_.height / v_.scale();   // 縦組みの文書は窓の高さに
         }
         // 文字コードの選び直しは文書ごと（別の文書を開いたら判定に戻す）
         if (!doc_.view || fs::u8path(path) != fs::u8path(doc_.path)) next.textEncoding = "auto";
@@ -419,7 +420,7 @@ void App::relayout(const LoadOptions& next, int kind) {
         } else if (kind == 1) {
             relayoutFull(doc_, next);
         } else {
-            const double h = v_.height / v_.scale();
+            const double h = v_.extent(doc_);
             relayoutVisible(doc_, next, v_.scrollY - h, v_.scrollY + 2.0 * h);
         }
         lastReflowMs_ = msSince(t0);
@@ -453,11 +454,13 @@ void App::relayout(const LoadOptions& next, int kind) {
 
 void App::checkReflow() {
     if (!v_.reflow || !doc_.view || doc_.paged) return;
-    const float want = v_.width / v_.scale();
-    if (std::abs(want - doc_.pageWidth) <= 0.5f) return;
+    // 横組みは窓の幅、縦組みは窓の高さに組み直す
+    const float want = (doc_.vertical ? v_.height : v_.width) / v_.scale();
+    if (std::abs(want - (doc_.vertical ? doc_.pageHeight : doc_.pageWidth)) <= 0.5f) return;
     LoadOptions next = lo_;
     next.widthPt = 0.0f;
-    next.pageWidthPt = want;
+    next.pageWidthPt = v_.width / v_.scale();
+    next.pageHeightPt = v_.height / v_.scale();
     relayout(next, 2);
 }
 
@@ -712,11 +715,14 @@ void App::updateSize() {
 
 void App::setZoom(float z, float anchorX, float anchorY) {
     if (!doc_.view) return;
-    const double docY = v_.scrollY + anchorY / v_.scale();
-    const double docX = (anchorX - v_.dx(doc_)) / v_.scale();
+    // 行送り方向は表示の始端（縦組みは右端）から、直交する向きは文書の始端から測る
+    const bool vert = doc_.vertical;
+    const float along = vert ? v_.width - anchorX : anchorY, across = vert ? anchorY : anchorX;
+    const double docS = v_.scrollY + along / v_.scale();
+    const double docC = (across - v_.dx(doc_)) / v_.scale();
     v_.zoom = std::clamp(z, 0.1f, 8.0f);
-    v_.scrollY = docY - anchorY / v_.scale();
-    v_.scrollX = docX - anchorX / v_.scale();
+    v_.scrollY = docS - along / v_.scale();
+    v_.scrollX = docC - across / v_.scale();
     v_.clamp(doc_);
     docDirty_ = true;
     touch();
@@ -730,10 +736,7 @@ void App::scrollBy(double px, double pxX) {
     docDirty_ = true;
 }
 
-Point App::toDoc(float px, float py) const {
-    return Point{(px - areaLeft_ - v_.dx(doc_)) / v_.scale(),
-                 static_cast<Pt>((static_cast<double>(v_.devTop()) + (py - areaTop_)) / v_.scale())};
-}
+Point App::toDoc(float px, float py) const { return v_.toDoc(doc_, px - areaLeft_, py - areaTop_); }
 
 bool App::inDocArea(float x, float y) const {
     if (settingsOpen_) return false;
@@ -746,8 +749,8 @@ bool App::inDocArea(float x, float y) const {
 
 void App::composeDocument() {
     if (doc_.view) {
-        tiles_->setParams(doc_.view, v_.width, v_.scale(), v_.dx(doc_));
-        last_ = tiles_->compose(v_.devTop(), v_.height, buf_);
+        tiles_->setParams(doc_.view, v_.width, v_.height, v_.scale(), v_.dx(doc_), doc_.vertical);
+        last_ = doc_.vertical ? tiles_->compose(v_.devLeft(), v_.width, buf_) : tiles_->compose(v_.devTop(), v_.height, buf_);
         drawMarks(buf_, v_, doc_, marks_);
     } else {
         buf_.assign(static_cast<size_t>(v_.width) * v_.height, 0xFFF0F0F0u);
@@ -944,6 +947,7 @@ void App::handleCommand(const json& c) {
         if (!v_.reflow) {
             LoadOptions next = lo_;
             next.pageWidthPt = 0.0f;
+            next.pageHeightPt = 0.0f;
             relayout(next, 1);
         }
         docDirty_ = true;
@@ -1019,6 +1023,9 @@ void App::handleEvent(const SDL_Event& e) {
                     e.wheel.mouse_y * pixelDensity_ - areaTop_);
         } else if (mod & SDL_KMOD_SHIFT) {
             scrollBy(0.0, -e.wheel.y * 120.0 * v_.density);
+        } else if (doc_.vertical) {
+            // 縦組み: ホイールの下は読み進める（左へ）。横のホイールは右へ回すと戻る
+            scrollBy((-e.wheel.y - e.wheel.x) * 120.0 * v_.density);
         } else {
             scrollBy(-e.wheel.y * 120.0 * v_.density, e.wheel.x * 120.0 * v_.density);
         }
@@ -1061,10 +1068,16 @@ void App::handleEvent(const SDL_Event& e) {
         const float mx = e.motion.x * pixelDensity_, my = e.motion.y * pixelDensity_;
         if (dragging_) {
             if (const auto pos = view::hitText(doc_.view->doc, toDoc(mx, my))) marks_.selB = pos;
-            // 本文の上下の端より外へ引いたらスクロールする
-            const float rel = my - areaTop_;
-            if (rel < 0.0f) scrollBy(rel);
-            else if (rel > v_.height) scrollBy(rel - v_.height);
+            // 本文の端より外へ引いたらスクロールする（横組みは上下、縦組みは左右。左が先）
+            if (doc_.vertical) {
+                const float rel = mx - areaLeft_;
+                if (rel < 0.0f) scrollBy(-rel);
+                else if (rel > v_.width) scrollBy(v_.width - rel);
+            } else {
+                const float rel = my - areaTop_;
+                if (rel < 0.0f) scrollBy(rel);
+                else if (rel > v_.height) scrollBy(rel - v_.height);
+            }
             docDirty_ = true;
         } else if (!uiPress_ && inDocArea(mouseX_, mouseY_) && doc_.view) {
             const auto link = view::linkAt(doc_.view->doc, toDoc(mx, my));
@@ -1118,7 +1131,9 @@ void App::handleEvent(const SDL_Event& e) {
         const SDL_Keycode k = e.key.key;
         const SDL_Keymod mod = e.key.mod;
         const bool ctrl = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (mod & SDL_KMOD_SHIFT) != 0;
-        const double page = v_.height * 0.9;
+        const double page = v_.along(doc_) * 0.9;
+        const double step = 60.0 * v_.density;
+        const bool vert = doc_.vertical;
         if (settingsOpen_) {
             if (k == SDLK_ESCAPE || (ctrl && k == SDLK_COMMA)) settingsOpen_ = false;
             else if (ctrl && k == SDLK_Q) running_ = false;
@@ -1184,10 +1199,10 @@ void App::handleEvent(const SDL_Event& e) {
             handleCommand(json{{"type", "sidebar"}});
         } else if (k == SDLK_BACKSPACE || ((mod & SDL_KMOD_ALT) && k == SDLK_LEFT)) {
             handleCommand(json{{"type", "back"}});
-        } else if (k == SDLK_DOWN) scrollBy(60.0 * v_.density);
-        else if (k == SDLK_UP) scrollBy(-60.0 * v_.density);
-        else if (k == SDLK_RIGHT) scrollBy(0.0, 60.0 * v_.density);
-        else if (k == SDLK_LEFT) scrollBy(0.0, -60.0 * v_.density);
+        } else if (k == SDLK_DOWN) vert ? scrollBy(0.0, step) : scrollBy(step);
+        else if (k == SDLK_UP) vert ? scrollBy(0.0, -step) : scrollBy(-step);
+        else if (k == SDLK_RIGHT) vert ? scrollBy(-step) : scrollBy(0.0, step);   // 縦組みは左が先
+        else if (k == SDLK_LEFT) vert ? scrollBy(step) : scrollBy(0.0, -step);
         else if (k == SDLK_PAGEDOWN || k == SDLK_SPACE) scrollBy(page);
         else if (k == SDLK_PAGEUP) scrollBy(-page);
         else if (k == SDLK_HOME) { v_.scrollY = 0.0; docDirty_ = true; }
@@ -1244,13 +1259,14 @@ void App::applySettings(bool relayoutDoc) {
         list.list.push_back(md::Value::makeString(st.font));
         ov.set("font_body", list);
     }
+    // 書字方向は連続表示にも効かせる（縦組みは横へ送る）。判型はページ表示のときだけ（連続表示は窓に合わせて組む）
+    if (st.writing != "auto") ov.set("writing", md::Value::makeString(st.writing));
     lo_.overrides = ov;
-    // ページ表示: 判型のページを縦に並べる。書字方向と判型はページ表示のときだけ効かせる（連続表示は横組み 1 段）
+    // ページ表示: 判型のページを縦に並べる
     lo_.paged = st.view == "page";
     lo_.spread = st.spread;
     lo_.spreadCover = st.spreadCover;
     md::Value pov = md::Value::makeMap();
-    if (st.writing != "auto") pov.set("writing", md::Value::makeString(st.writing));
     if (st.paper != "auto") pov.set("paper", md::Value::makeString(st.paper));
     lo_.pageOverrides = pov;
     lo_.textFormat = st.textFormat;
@@ -1258,7 +1274,7 @@ void App::applySettings(bool relayoutDoc) {
     const bool wasPaged = doc_.paged;
     const float oldWidth = doc_.pageWidth;
     if (relayoutDoc && doc_.view) relayout(lo_, 0);
-    // ページで組んだか（.txt の縦書きは表示の設定によらずページで組む）で机の色を決める
+    // ページで組んだかで机の色を決める
     if (tiles_) tiles_->setDesk((doc_.view ? doc_.paged : lo_.paged) ? 0xFFC4C9D0u : 0xFFFFFFFFu);
     // ページ表示に切り替えた・見開きや判型で広くなったら、窓の幅に収まるまで縮める
     if (doc_.paged && (!wasPaged || doc_.pageWidth > oldWidth + 0.5f)) fitPageWidth();

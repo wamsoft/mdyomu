@@ -366,7 +366,7 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
                   options={[{ label: tr("ルビ・傍点などを読む", "Read ruby and marks"), value: "text" },
                             { label: tr("プレーンテキスト", "Plain text"), value: "plain" }]} />
           <Choice label={tr("テキストの書字方向（.txt）", "Text direction (.txt)")} value={s().settings.textWriting} onPick={set("textWriting")}
-                  options={[{ label: tr("縦書き（ページ）", "Vertical (pages)"), value: "vertical" },
+                  options={[{ label: tr("縦書き", "Vertical"), value: "vertical" },
                             { label: tr("横書き", "Horizontal"), value: "horizontal" }]} />
           <Choice label={tr("この文書の文字コード", "Encoding of this file") + (s().encoding ? ` — ${s().encoding}` : "")}
                   value={s().textEncoding} onPick={set("textEncoding")}
@@ -377,7 +377,7 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
         <Choice label={tr("表示", "View")} value={s().settings.view} onPick={set("view")}
                 options={[{ label: tr("連続（窓の幅で組む）", "Scroll (fit to window)"), value: "scroll" },
                           { label: tr("ページ", "Pages"), value: "page" }]} />
-        <Choice label={tr("書字方向（ページ表示）", "Writing direction (pages)")} value={s().settings.writing} onPick={set("writing")}
+        <Choice label={tr("書字方向", "Writing direction")} value={s().settings.writing} onPick={set("writing")}
                 options={[{ label: doc(), value: "auto" }, { label: tr("横書き", "Horizontal"), value: "horizontal" },
                           { label: tr("縦書き", "Vertical"), value: "vertical" }]} />
         <Choice label={tr("判型（ページ表示）", "Paper size (pages)")} value={s().settings.paper} onPick={set("paper")}
@@ -529,9 +529,8 @@ function App() {
     all.push({ side: "left", prio: 6, key: "reload", label: tr("読み直す", "Reload"), onPress: () => send({ type: "reload" }) });
     if (v.canBack) all.push({ side: "left", prio: 1, key: "back", label: tr("← 戻る", "← Back"), onPress: () => send({ type: "back" }) });
     if (v.canForward) all.push({ side: "left", prio: 2, key: "forward", label: tr("進む →", "Forward →"), onPress: () => send({ type: "forward" }) });
-    // .txt の縦書きはいつもページで組むので、表示の切り替えは出さない
     const textVertical = v.text && v.settings.textWriting === "vertical";
-    if (!textVertical) all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
+    all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
     if (v.text) {
       all.push({ side: "right", prio: 8, key: "textWriting", label: textVertical ? tr("横書き", "Horizontal") : tr("縦書き", "Vertical"),
                  onPress: () => send({ type: "set", key: "textWriting", value: textVertical ? "horizontal" : "vertical" }) });
