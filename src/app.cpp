@@ -299,6 +299,8 @@ bool App::open(const std::string& path) {
             next.widthPt = 0.0f;
             next.pageWidthPt = v_.width / v_.scale();
         }
+        // 文字コードの選び直しは文書ごと（別の文書を開いたら判定に戻す）
+        if (!doc_.view || fs::u8path(path) != fs::u8path(doc_.path)) next.textEncoding = "auto";
         const auto t0 = Clock::now();
         Document nd = loadDocument(path, next);
         lastReflowMs_ = msSince(t0);
@@ -313,6 +315,7 @@ bool App::open(const std::string& path) {
         pendingFull_ = false;
         if (!marks_.query.empty()) runSearch(false);
         if (win_) SDL_SetWindowTitle(win_, ("mdyomu — " + doc_.fileName()).c_str());
+        if (tiles_) tiles_->setDesk(doc_.paged ? 0xFFC4C9D0u : 0xFFFFFFFFu);
         fitPageWidth();
         docMtime_ = mtimeOf(doc_.path);
         lib_.addRecent(fs::u8path(doc_.path));
@@ -510,7 +513,7 @@ void App::openLink(const std::string& href) {
                 return;
             }
             const fs::path target = fs::weakly_canonical(joined, ec);
-            if (!file.empty() && isMarkdownFile(target) && fs::is_regular_file(target, ec)) {
+            if (!file.empty() && isDocumentFile(target) && fs::is_regular_file(target, ec)) {
                 open(pathString(target));
                 if (hash != std::string::npos && doc_.view) {
                     if (const auto y = view::anchorPosition(doc_.view->doc, href.substr(hash))) {
@@ -785,7 +788,8 @@ json App::uiState() const {
                 {"height", winH_},
                 {"top", kTopBar},
                 {"bottom", kBottomBar},
-                {"title", doc_.view ? doc_.fileName() : std::string(T("（ファイルを開いてください）", "(Open a file)"))},
+                {"title", doc_.view ? doc_.fileName() + (doc_.text && !doc_.encoding.empty() ? "（" + doc_.encoding + "）" : std::string())
+                                    : std::string(T("（ファイルを開いてください）", "(Open a file)"))},
                 {"zoom", static_cast<int>(std::lround(v_.zoom * 100.0f))},
                 {"reflow", v_.reflow},
                 {"canBack", !history_.empty()},
@@ -811,7 +815,10 @@ json App::uiState() const {
                 {"spreadCover", lib_.settings.spreadCover},
                 {"spreadActive", doc_.spread},
                 {"pages", doc_.pageCount},
-                {"settings", lib_.settings.toJson()}};
+                {"settings", lib_.settings.toJson()},
+                {"text", doc_.view && doc_.text},
+                {"encoding", doc_.encoding},
+                {"textEncoding", lo_.textEncoding}};
 }
 
 void App::handleCommand(const json& c) {
@@ -920,6 +927,15 @@ void App::handleCommand(const json& c) {
         }
         else if (key == "size" && v.is_number()) { st.size = v.get<double>(); doc = true; }
         else if (key == "lineHeight" && v.is_number()) { st.lineHeight = v.get<double>(); doc = true; }
+        else if (key == "textFormat" && v.is_string()) { st.textFormat = v.get<std::string>(); doc = true; }
+        else if (key == "textWriting" && v.is_string()) { st.textWriting = v.get<std::string>(); doc = true; }
+        else if (key == "textEncoding" && v.is_string()) {
+            // 文書ごと（設定には残さない）
+            const std::string e = v.get<std::string>();
+            for (const char* a : {"auto", "utf-8", "shift_jis", "utf-16le", "utf-16be"})
+                if (e == a) lo_.textEncoding = e;
+            doc = true;
+        }
         st.fromJson(st.toJson());   // 範囲外・知らない値を戻す
         lib_.save();
         applySettings(doc);
@@ -1237,12 +1253,15 @@ void App::applySettings(bool relayoutDoc) {
     if (st.writing != "auto") pov.set("writing", md::Value::makeString(st.writing));
     if (st.paper != "auto") pov.set("paper", md::Value::makeString(st.paper));
     lo_.pageOverrides = pov;
-    if (tiles_) tiles_->setDesk(lo_.paged ? 0xFFC4C9D0u : 0xFFFFFFFFu);
+    lo_.textFormat = st.textFormat;
+    lo_.textWriting = st.textWriting;
     const bool wasPaged = doc_.paged;
     const float oldWidth = doc_.pageWidth;
     if (relayoutDoc && doc_.view) relayout(lo_, 0);
+    // ページで組んだか（.txt の縦書きは表示の設定によらずページで組む）で机の色を決める
+    if (tiles_) tiles_->setDesk((doc_.view ? doc_.paged : lo_.paged) ? 0xFFC4C9D0u : 0xFFFFFFFFu);
     // ページ表示に切り替えた・見開きや判型で広くなったら、窓の幅に収まるまで縮める
-    if (lo_.paged && (!wasPaged || doc_.pageWidth > oldWidth + 0.5f)) fitPageWidth();
+    if (doc_.paged && (!wasPaged || doc_.pageWidth > oldWidth + 0.5f)) fitPageWidth();
     docDirty_ = true;
     touch();
 }

@@ -33,6 +33,8 @@ struct Settings {
     std::string paper = "auto";  ///< ページ表示の判型: auto（文書のまま）/ A4 / A5 / B6 / 文庫
     double size = 0.0;           ///< 本文の文字の大きさ（pt。0 = 文書のまま）
     double lineHeight = 0.0;     ///< 行の高さ（文字の大きさに対する比。0 = 文書のまま）
+    std::string textFormat = "text";       ///< .txt の読み方: text（ルビ・傍点などの記法を読む）/ plain（そのまま）
+    std::string textWriting = "vertical";  ///< .txt の書字方向: vertical（ページ表示で組む）/ horizontal
     float zoom = 1.0f;           ///< 拡大率
     bool sidebar = true;         ///< 左の欄を出す
 
@@ -113,5 +115,9 @@ private:
 
 /// Markdown として開くファイルか（拡張子）
 bool isMarkdownFile(const std::filesystem::path& p);
+/// プレーンテキスト（.txt。ルビ・傍点・青空文庫の注記を読む）
+bool isTextFile(const std::filesystem::path& p);
+/// 一覧に出す文書（Markdown とテキスト）
+bool isDocumentFile(const std::filesystem::path& p);
 
 } // namespace mdyomu

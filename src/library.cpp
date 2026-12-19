@@ -50,10 +50,15 @@ bool isMarkdownFile(const fs::path& p) {
     return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd";
 }
 
+bool isTextFile(const fs::path& p) { return lower(pathString(p.extension())) == ".txt"; }
+
+bool isDocumentFile(const fs::path& p) { return isMarkdownFile(p) || isTextFile(p); }
+
 json Settings::toJson() const {
     return json{{"lang", lang}, {"theme", theme}, {"font", font}, {"view", view}, {"writing", writing}, {"paper", paper}, {"spread", spread}, {"spreadCover", spreadCover},
                 {"size", size},
-                {"lineHeight", lineHeight}, {"zoom", zoom}, {"sidebar", sidebar}};
+                {"lineHeight", lineHeight}, {"zoom", zoom}, {"sidebar", sidebar},
+                {"textFormat", textFormat}, {"textWriting", textWriting}};
 }
 
 void Settings::fromJson(const json& j) {
@@ -70,6 +75,8 @@ void Settings::fromJson(const json& j) {
     pick("view", view, {"scroll", "page"});
     pick("writing", writing, {"auto", "horizontal", "vertical"});
     pick("paper", paper, {"auto", "A4", "A5", "B6", "文庫"});
+    pick("textFormat", textFormat, {"text", "plain"});
+    pick("textWriting", textWriting, {"vertical", "horizontal"});
     size = std::clamp(j.value("size", size), 0.0, 40.0);
     lineHeight = std::clamp(j.value("lineHeight", lineHeight), 0.0, 4.0);
     zoom = std::clamp(j.value("zoom", zoom), 0.25f, 8.0f);
@@ -181,7 +188,7 @@ void Library::scanTree(const fs::path& root, std::vector<FileEntry>& out, ScanBu
             // シンボリックリンク・ジャンクションのフォルダはたどらない（輪になったり、フォルダの外へ出たりする）
             if (it->symlink_status(e2).type() == fs::file_type::directory) {
                 if (depth + 1 < kMaxDepth && !skipDir(name)) dirs.push_back(FileEntry{name, p, depth, true});
-            } else if (isMarkdownFile(p)) {
+            } else if (isDocumentFile(p)) {
                 files.push_back(FileEntry{name, p, depth, false});
             }
         }
@@ -327,7 +334,7 @@ fs::path Library::firstDocument() const {
         for (fs::directory_iterator it(folder_, fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end && n < kMaxVisits; it.increment(ec), ++n) {
             std::error_code e2;
-            if (it->is_regular_file(e2) && isMarkdownFile(it->path())) files.push_back(it->path());
+            if (it->is_regular_file(e2) && isDocumentFile(it->path())) files.push_back(it->path());
         }
         for (const char* want : {"readme.md", "index.md"}) {
             for (const fs::path& f : files) {
