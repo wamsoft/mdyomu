@@ -161,6 +161,24 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 | 設定 | Ctrl+,、上の帯の「設定」 |
 | 終わる | Ctrl+Q |
 
+## フォントの置き場所
+
+同梱のフォント（Noto）は `data/` から読みます。ほかのアプリと 1 組を共用したいときは、実行ファイルの隣に
+`mdyomu.json`（実行ファイル名の拡張子を `.json` に替えた名前）を置いて、フォントのフォルダを書きます。
+
+```jsonc
+{
+  // フォントを探すフォルダ。相対パスはこのファイルのあるフォルダから
+  "fonts": ["../fonts"]
+}
+```
+
+- 探す順は 環境変数 `JTYPESET_FONT_PATH`（Windows は `;` 区切り）→ `mdyomu.json` の `"fonts"` → `data/` → OS のフォント。
+  本文の既定フォントは、そのあとに共有フォントフォルダ（Windows は `%LOCALAPPDATA%\wamsoft\fonts`）も見ます
+- `"fonts"` は文字列 1 つか文字列の配列。`//` と `/* */` のコメント、末尾のカンマを書けます。書式が違うときは使わずに標準エラーへ警告を出します
+- macOS の .app では `mdyomu.app/Contents/MacOS/mdyomu.json` です
+- 書式は jtypeset の決まりで、jtypeset を使うほかのツールも同じ書き方で読みます
+
 ## 安全のための制限
 
 開く文書は、信頼できないもの（ダウンロードしたものなど）として扱います。

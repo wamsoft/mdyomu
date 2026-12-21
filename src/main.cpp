@@ -23,6 +23,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "app.hpp"
+#include "typeset/font/font_files.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -188,6 +189,15 @@ int run(int argc, char** argv) {
             o.load.overrides.set("math", math);
         }
     }
+    // フォントの探し先: 環境変数 JTYPESET_FONT_PATH → 実行ファイルの隣の mdyomu.json の "fonts"（相対パスは json の
+    // フォルダから）→ data/。本文の既定フォントも Markdown 変換器が同じ順で探す
+    std::vector<std::string> fontDirs;
+    {
+        std::string configError;
+        fontDirs = typeset::font::appFontDirs("JTYPESET_FONT_PATH", &configError);
+        if (!configError.empty()) std::fprintf(stderr, "warning: フォントの設定ファイルを読めません: %s\n", configError.c_str());
+        fontDirs.push_back(pathString(root / "data"));
+    }
     // ☰ ▾ ▸ ▴ などの記号は Noto Sans JP に無いので、同梱の Noto Sans Symbols 2 で補う（どの OS でも同じ字形にする）
     for (const char* f : {"data/NotoSansJP-Regular.otf", "data/NotoSansSymbols2-Regular.ttf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc",
                           "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
@@ -195,7 +205,13 @@ int run(int argc, char** argv) {
                           "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
                           "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
                           "data/Noto-COLRv1.ttf"}) {
-        o.uiFonts.push_back(f);
+        const std::string name = f;
+        if (name.rfind("data/", 0) == 0) {
+            const std::string found = typeset::font::findFontFile(name.substr(5), fontDirs);
+            if (!found.empty()) o.uiFonts.push_back(found);
+        } else {
+            o.uiFonts.push_back(name);
+        }
     }
     if (o.input.empty() && o.folder.empty()) {
         const fs::path welcome = root / "data" / "welcome.md";
