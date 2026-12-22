@@ -55,6 +55,8 @@ Open them with "Settings" in the top bar or Ctrl+,.
 | Text (.txt) | Markup, direction, Latin text, encoding, vertical setting (quotes, upright digits and capitals) |
 | System | Language, follow the OS display scale, version, settings file, reset all settings |
 
+Whoever distributed mdyomu may have set the defaults (`"defaults"` in `mdyomu.json`). Settings you change yourself always win.
+
 ## Keys
 
 | Action | Keys |

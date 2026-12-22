@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <fstream>
 #include <iterator>
+#include <type_traits>
+#include <utility>
 
 #include "document.hpp"
 
@@ -47,6 +50,40 @@ bool skipDir(const std::string& name) {
     return false;
 }
 
+/// JSON のコメント（// と /* */）と末尾のカンマを空白にする（行と桁は変えない。エラーの位置がずれないように）
+std::string stripJsonComments(std::string s) {
+    size_t comma = std::string::npos;   // 直前の意味のある字がカンマなら、その位置
+    for (size_t i = 0; i < s.size();) {
+        const char c = s[i];
+        if (c == '"') {
+            comma = std::string::npos;
+            for (++i; i < s.size() && s[i] != '"'; ++i) {
+                if (s[i] == '\\') ++i;
+            }
+            ++i;
+        } else if (c == '/' && i + 1 < s.size() && s[i + 1] == '/') {
+            while (i < s.size() && s[i] != '\n') s[i++] = ' ';
+        } else if (c == '/' && i + 1 < s.size() && s[i + 1] == '*') {
+            const size_t e = s.find("*/", i + 2);
+            if (e == std::string::npos) return s;   // 閉じていないコメントはそのまま（読むときに誤りになる）
+            for (; i < e + 2; ++i) {
+                if (s[i] != '\n') s[i] = ' ';
+            }
+        } else {
+            if (c == ',') {
+                comma = i;
+            } else if ((c == ']' || c == '}') && comma != std::string::npos) {
+                s[comma] = ' ';
+                comma = std::string::npos;
+            } else if (!std::isspace(static_cast<unsigned char>(c))) {
+                comma = std::string::npos;
+            }
+            ++i;
+        }
+    }
+    return s;
+}
+
 } // namespace
 
 bool isMarkdownFile(const fs::path& p) {
@@ -76,56 +113,112 @@ json Settings::toJson() const {
 
 void Settings::fromJson(const json& j) {
     if (!j.is_object()) return;
+    // 型の違う値・知らない値は読まない（壊れた設定ファイルで落ちない）。範囲の外の数は端に寄せる
     auto pick = [&](const char* key, std::string& v, std::initializer_list<const char*> allowed) {
-        const std::string s = j.value(key, v);
+        const auto it = j.find(key);
+        if (it == j.end() || !it->is_string()) return;
+        const std::string s = it->get<std::string>();
         for (const char* a : allowed) {
             if (s == a) v = s;
         }
+    };
+    auto num = [&](const char* key, auto& v, double lo, double hi) {
+        const auto it = j.find(key);
+        if (it != j.end() && it->is_number()) v = static_cast<std::decay_t<decltype(v)>>(std::clamp(it->get<double>(), lo, hi));
+    };
+    auto flag = [&](const char* key, bool& v) {
+        const auto it = j.find(key);
+        if (it != j.end() && it->is_boolean()) v = it->get<bool>();
     };
     pick("lang", lang, {"auto", "ja", "en"});
     pick("theme", theme, {"light", "sepia", "dark"});
     pick("font", font, {"auto", "serif", "sans"});
     pick("view", view, {"scroll", "page"});
     pick("writing", writing, {"auto", "horizontal", "vertical"});
-    // 本文の設定を分ける前の設定ファイルは、連続表示の本文の設定をページ表示にも使う
-    if (!j.contains("pageWriting")) pageWriting = j.value("writing", pageWriting);
-    if (!j.contains("pageFont")) pageFont = j.value("font", pageFont);
-    if (!j.contains("pageSize") && j.contains("size") && j["size"].is_number()) pageSize = j["size"].get<double>();
-    if (!j.contains("pageLineHeight") && j.contains("lineHeight") && j["lineHeight"].is_number()) pageLineHeight = j["lineHeight"].get<double>();
     pick("pageWriting", pageWriting, {"auto", "horizontal", "vertical"});
     pick("pageFont", pageFont, {"auto", "serif", "sans"});
-    if (j.contains("pageSize") && j["pageSize"].is_number()) pageSize = j["pageSize"].get<double>();
-    if (j.contains("pageLineHeight") && j["pageLineHeight"].is_number()) pageLineHeight = j["pageLineHeight"].get<double>();
-    pageSize = std::clamp(pageSize, 0.0, 40.0);
-    pageLineHeight = std::clamp(pageLineHeight, 0.0, 4.0);
     pick("paper", paper, {"auto", "A4", "A5", "B5", "B6", "文庫", "新書"});
     pick("header", header, {"auto", "on", "off"});
     pick("folio", folio, {"auto", "on", "off"});
     pick("textFormat", textFormat, {"text", "plain"});
     pick("textWriting", textWriting, {"vertical", "horizontal"});
-    size = std::clamp(j.value("size", size), 0.0, 40.0);
-    lineHeight = std::clamp(j.value("lineHeight", lineHeight), 0.0, 4.0);
-    zoom = std::clamp(j.value("zoom", zoom), 0.25f, 8.0f);
-    sidebar = j.value("sidebar", sidebar);
-    spread = j.value("spread", spread);
-    spreadCover = j.value("spreadCover", spreadCover);
-    // 型の違う値は読まない（壊れた設定ファイルで落ちない）
-    auto num = [&](const char* key, int& v, int lo, int hi) {
-        if (j.contains(key) && j[key].is_number()) v = std::clamp(j[key].get<int>(), lo, hi);
-    };
-    auto flag = [&](const char* key, bool& v) {
-        if (j.contains(key) && j[key].is_boolean()) v = j[key].get<bool>();
-    };
+    num("size", size, 0.0, 40.0);
+    num("lineHeight", lineHeight, 0.0, 4.0);
+    num("pageSize", pageSize, 0.0, 40.0);
+    num("pageLineHeight", pageLineHeight, 0.0, 4.0);
+    num("zoom", zoom, 0.25, 8.0);
     num("margin", margin, 0, 50);
     num("columns", columns, 0, 3);
     num("tcyDigits", tcyDigits, 0, 4);
     num("uprightCapitals", uprightCapitals, 0, 6);
+    flag("sidebar", sidebar);
+    flag("spread", spread);
+    flag("spreadCover", spreadCover);
     flag("autoEnglish", autoEnglish);
     flag("verticalQuotes", verticalQuotes);
     flag("dpiScale", dpiScale);
 }
 
+json Settings::changesFrom(const Settings& base) const {
+    const json mine = toJson(), b = base.toJson();
+    json out = json::object();
+    for (const auto& [key, v] : mine.items()) {
+        if (v != b[key]) out[key] = v;
+    }
+    return out;
+}
+
+Settings settingsDefaults(const fs::path& config, std::vector<std::string>& warnings) {
+    Settings st;
+    std::error_code ec;
+    if (config.empty() || !fs::exists(config, ec)) return st;
+    try {
+        std::ifstream in(config, std::ios::binary);
+        if (!in) throw std::runtime_error("開けません");
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const json j = json::parse(stripJsonComments(text));   // BOM は parse が読み飛ばす
+        const auto it = j.find("defaults");
+        if (it == j.end()) return st;
+        if (!it->is_object()) throw std::runtime_error("\"defaults\" は { } で書きます");
+        const json known = st.toJson();
+        for (const auto& [key, v] : it->items()) {
+            if (!known.contains(key)) {
+                warnings.push_back("\"defaults\" の \"" + key + "\" は無い設定です");
+                continue;
+            }
+            // 1 つずつ入れてみて、書いたとおりの値にならなければ（型・範囲・知らない値）使わない
+            Settings next = st;
+            next.fromJson(json{{key, v}});
+            const json got = next.toJson()[key];
+            const bool same = got.is_number() && v.is_number() ? std::abs(got.get<double>() - v.get<double>()) < 1e-6 : got == v;
+            if (same) st = next;
+            else warnings.push_back("\"defaults\" の \"" + key + "\" に使えない値です: " + v.dump(-1, ' ', false, json::error_handler_t::replace));
+        }
+    } catch (const std::exception& ex) {
+        warnings.push_back(ex.what());
+    }
+    return st;
+}
+
+namespace {
+
+/// 全部の項目を書き出していた頃の設定（settingsVersion が無い）から、変えてある項目だけを残す。
+/// 触っていない項目と見分けが付かないので、組み込みの既定と同じ値は触っていないものとして扱う
+json changedOnly(json old) {
+    if (!old.is_object()) return json::object();
+    // 本文の設定を分ける前の設定ファイルは、連続表示の本文の設定をページ表示にも使う
+    for (const auto& [page, scroll] : {std::pair{"pageWriting", "writing"}, {"pageFont", "font"}, {"pageSize", "size"}, {"pageLineHeight", "lineHeight"}}) {
+        if (!old.contains(page) && old.contains(scroll)) old[page] = old[scroll];
+    }
+    Settings st;
+    st.fromJson(old);
+    return st.changesFrom(Settings{});
+}
+
+} // namespace
+
 void Library::load(const fs::path& prefDir) {
+    settings = defaults;
     if (prefDir.empty()) return;
     prefFile_ = prefDir / "state.json";
     std::ifstream in(prefFile_, std::ios::binary);
@@ -136,8 +229,9 @@ void Library::load(const fs::path& prefDir) {
             if (r.is_string()) recents_.push_back(fs::u8path(r.get<std::string>()));
         }
         tab = j.value("tab", tab);
-        if (j.contains("settings")) settings.fromJson(j["settings"]);
-        loaded = true;
+        if (const auto it = j.find("settings"); it != j.end()) {
+            settings.fromJson(j.contains("settingsVersion") ? *it : changedOnly(*it));
+        }
         const std::string folder = j.value("folder", ""), index = j.value("index", "");
         std::error_code ec;
         if (!index.empty() && fs::is_regular_file(fs::u8path(index), ec)) setIndex(fs::u8path(index));
@@ -155,7 +249,9 @@ void Library::save() const {
     j["folder"] = folder_.empty() || !index_.empty() ? std::string() : pathString(folder_);
     j["index"] = index_.empty() ? std::string() : pathString(index_);
     j["tab"] = tab;
-    j["settings"] = settings.toJson();
+    // 既定から変えた項目だけを書く（残りは、あとで変わった既定に従う）
+    j["settings"] = settings.changesFrom(defaults);
+    j["settingsVersion"] = 2;
     // 書きかけで落ちても前の状態が残るよう、別の名前に書いてから置き換える
     fs::path tmp = prefFile_;
     tmp += ".tmp";
@@ -268,40 +364,6 @@ bool excluded(const std::vector<std::string>& patterns, const std::string& name,
         if (globMatch(lower(pat), lower(pat.find('/') == std::string::npos ? name : rel))) return true;
     }
     return false;
-}
-
-/// JSON のコメント（// と /* */）と末尾のカンマを空白にする（行と桁は変えない。エラーの位置がずれないように）
-std::string stripJsonComments(std::string s) {
-    size_t comma = std::string::npos;   // 直前の意味のある字がカンマなら、その位置
-    for (size_t i = 0; i < s.size();) {
-        const char c = s[i];
-        if (c == '"') {
-            comma = std::string::npos;
-            for (++i; i < s.size() && s[i] != '"'; ++i) {
-                if (s[i] == '\\') ++i;
-            }
-            ++i;
-        } else if (c == '/' && i + 1 < s.size() && s[i + 1] == '/') {
-            while (i < s.size() && s[i] != '\n') s[i++] = ' ';
-        } else if (c == '/' && i + 1 < s.size() && s[i + 1] == '*') {
-            const size_t e = s.find("*/", i + 2);
-            if (e == std::string::npos) return s;   // 閉じていないコメントはそのまま（読むときに誤りになる）
-            for (; i < e + 2; ++i) {
-                if (s[i] != '\n') s[i] = ' ';
-            }
-        } else {
-            if (c == ',') {
-                comma = i;
-            } else if ((c == ']' || c == '}') && comma != std::string::npos) {
-                s[comma] = ' ';
-                comma = std::string::npos;
-            } else if (!std::isspace(static_cast<unsigned char>(c))) {
-                comma = std::string::npos;
-            }
-            ++i;
-        }
-    }
-    return s;
 }
 
 } // namespace

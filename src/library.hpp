@@ -27,7 +27,7 @@ struct FileEntry {
     }
 };
 
-/// 表示の設定（state.json の "settings" に保存する）
+/// 表示の設定（既定から変えた項目を state.json の "settings" に保存する）
 struct Settings {
     std::string lang = "auto";   ///< UI の言語: auto（OS に従う）/ ja / en
     std::string theme = "light"; ///< light / sepia / dark
@@ -59,8 +59,15 @@ struct Settings {
     bool sidebar = true;         ///< 左の欄を出す
 
     nlohmann::json toJson() const;
+    /// j にある項目を読む。型の違う値・知らない値は読まず、範囲の外の数は端に寄せる
     void fromJson(const nlohmann::json& j);
+    /// base と違う項目だけ
+    nlohmann::json changesFrom(const Settings& base) const;
 };
+
+/// 設定の既定。組み込みの既定に、config（実行ファイルの隣の mdyomu.json）の "defaults" を重ねる。
+/// 知らない項目・使えない値は飛ばして warnings に入れる
+Settings settingsDefaults(const std::filesystem::path& config, std::vector<std::string>& warnings);
 
 class Library {
 public:
@@ -116,8 +123,8 @@ public:
     nlohmann::json recentJson() const;
 
     std::string tab = "toc";     ///< 左の欄のタブ（"toc" / "files"）
-    Settings settings;
-    bool loaded = false;         ///< 前回の状態を読めた（設定の zoom・sidebar を使う）
+    Settings defaults;           ///< 設定の既定（load の前に入れる）
+    Settings settings;           ///< 今の設定。既定と違う項目だけを保存する
 
 private:
     struct ScanBudget;
