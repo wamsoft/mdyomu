@@ -1,10 +1,10 @@
 #pragma once
-// フォルダの Markdown の一覧（木）と、最近使ったもの・前回の状態の保存
+// フォルダの Markdown の一覧（木）か、インデックス（文書を並べた JSON）の一覧と、最近使ったもの・前回の状態の保存
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -18,7 +18,13 @@ struct FileEntry {
     std::string name;            ///< 表示名（UTF-8）
     std::filesystem::path path;  ///< 絶対パス
     int depth = 0;               ///< フォルダの直下が 0
-    bool dir = false;
+    bool dir = false;            ///< フォルダかグループ（開閉できる）
+    std::string key;             ///< 開閉を覚える鍵（dir のとき。フォルダはパス、グループはインデックスの中の位置と名前）
+    bool open = true;            ///< 始めから開いておくか（dir のとき）
+
+    bool operator==(const FileEntry& o) const {
+        return name == o.name && path == o.path && depth == o.depth && dir == o.dir && key == o.key && open == o.open;
+    }
 };
 
 /// 表示の設定（state.json の "settings" に保存する）
@@ -71,7 +77,16 @@ public:
 
     /// フォルダを開いて、裏で走査を始める（一覧は applyScan で入る）。開けなければ false
     bool setFolder(const std::filesystem::path& dir);
+    /// インデックス（文書を並べた JSON。書式は README）を開いて、裏で読み始める。ファイルが無ければ false
+    bool setIndex(const std::filesystem::path& file);
+    /// 開いているフォルダ（インデックスならそのファイルのあるフォルダ）
     const std::filesystem::path& folder() const { return folder_; }
+    /// 開いているインデックス（フォルダを開いているときは空）
+    const std::filesystem::path& index() const { return index_; }
+    /// 左の欄に出す名前（フォルダの名前か、インデックスの title）。何も開いていなければ空
+    std::string label() const;
+    /// インデックスで読み飛ばした所（"items[1]: …"）。無ければ空
+    const std::vector<std::string>& warnings() const { return warnings_; }
     /// 裏で走査し直す（畳んだフォルダは畳んだまま）。走査中なら何もしない
     void startScan();
     bool scanning() const { return busy_; }
@@ -92,7 +107,7 @@ public:
     std::filesystem::path activate(size_t visibleIndex);
     /// UI へ送る一覧: [{n, d, dir, open, cur}]
     nlohmann::json filesJson(const std::filesystem::path& current) const;
-    /// フォルダの中で最初に開く文書（README / index / 最初のファイル）。無ければ空
+    /// 最初に開く文書。フォルダは README / index / 最初のファイル、インデックスは見えている最初のファイル。無ければ空
     std::filesystem::path firstDocument() const;
 
     void addRecent(const std::filesystem::path& file);
@@ -106,11 +121,29 @@ public:
 
 private:
     struct ScanBudget;
-    static void scanTree(const std::filesystem::path& root, std::vector<FileEntry>& out, ScanBudget& b);
+    struct ScanOptions;
+    struct IndexReader;
+    /// 走査の結果（裏のスレッドで作り、applyScan で一覧に入れる）
+    struct ScanResult {
+        std::filesystem::path folder, index;   ///< 何を走査したか
+        std::vector<FileEntry> entries;
+        std::string title;                     ///< インデックスの title
+        std::vector<std::string> warnings;
+        bool failed = false;                   ///< インデックスそのものが読めない（前の一覧を残す）
+        bool truncated = false;
+        double ms = 0.0;
+    };
+    static void scanTree(const std::filesystem::path& root, const ScanOptions& opt, std::vector<FileEntry>& out, ScanBudget& b);
+    static void scanIndex(ScanResult& r, ScanBudget& b);
+    void setSource(const std::filesystem::path& folder, const std::filesystem::path& index);
+    bool isOpen(const FileEntry& e) const;
     void stopScan();
 
     std::filesystem::path prefFile_;
     std::filesystem::path folder_;
+    std::filesystem::path index_;
+    std::string title_;
+    std::vector<std::string> warnings_;
     std::vector<FileEntry> entries_;
     bool truncated_ = false;
     double lastScanMs_ = 0.0;
@@ -121,11 +154,8 @@ private:
     std::atomic<bool> cancel_{false};
     std::mutex m_;
     bool ready_ = false;                 ///< 結果がある（m_ で守る。以下も）
-    std::filesystem::path resFolder_;
-    std::vector<FileEntry> res_;
-    bool resTruncated_ = false;
-    double resMs_ = 0.0;
-    std::set<std::filesystem::path> collapsed_;
+    ScanResult res_;
+    std::map<std::string, bool> openState_;   ///< 手で開け閉めしたもの（鍵 → 開いているか）
     std::vector<std::filesystem::path> recents_;
 };
 
@@ -135,5 +165,7 @@ bool isMarkdownFile(const std::filesystem::path& p);
 bool isTextFile(const std::filesystem::path& p);
 /// 一覧に出す文書（Markdown とテキスト）
 bool isDocumentFile(const std::filesystem::path& p);
+/// インデックスとして開くファイルか（.json / .jsonc）
+bool isIndexFile(const std::filesystem::path& p);
 
 } // namespace mdyomu

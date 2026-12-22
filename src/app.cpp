@@ -38,13 +38,6 @@ constexpr double kAnimateMs = 1000.0;  // 入力や状態が変わったあと U
 constexpr double kPollMs = 1000.0;     // 開いている文書の更新を見る間隔
 constexpr double kScanMs = 3000.0;     // フォルダの一覧を走査し直す間隔
 
-/// 左の欄に出すフォルダの名前。/ や C:\ のように名前の無いフォルダは、パスそのものを出す（空だと UI は「フォルダ無し」と見る）
-std::string folderLabel(const fs::path& folder) {
-    if (folder.empty()) return std::string();
-    const std::string name = pathString(folder.filename());
-    return name.empty() ? pathString(folder) : name;
-}
-
 Uint32 g_openEvent = 0;                // 開くダイアログの結果（data1 に new した std::string。code 1 = フォルダ）。
                                        // code 3 はフォルダの走査が終わった（data1 は無し）
 
@@ -119,7 +112,8 @@ private:
     void openHelp(bool show);                      // 使い方（data/manual.<言語>.md）を出す・読んでいた文書へ戻る
     void openPdf(bool show);                       // PDF の欄（左。ページの設定と保存）を出す・閉じる
     float leftWidth() const { return pdfOpen_ ? kPdfPanel : sidebar_ ? kSidebar : 0.0f; }   // 本文の左の欄の幅（UI の論理 px）
-    void openFolder(const std::string& path);      // フォルダを開いて一覧を出し、最初の文書を開く
+    void openFolder(const std::string& path);      // フォルダかインデックスを開いて一覧を出し、最初の文書を開く
+    void openAny(const std::string& path);         // 渡されたものを、文書・フォルダ・インデックスの見分けをして開く
     void poll();                                   // 文書の更新を見て読み直す・フォルダを走査し直す
     void refreshFiles();                           // UI へ送るファイルの一覧を作り直す
     void relayout(const LoadOptions& next, int kind);   // 0 = 読み直す、1 = 全文、2 = 見えている所だけ
@@ -213,6 +207,7 @@ private:
     Clock::time_point lastPoll_ = Clock::now();
     Clock::time_point lastScan_ = Clock::now();
     bool pendingFirstDoc_ = false;   // フォルダを開いたが直下に文書が無かった（走査が終わったら最初の文書を開く）
+    std::vector<std::string> shownWarnings_;   // 知らせたインデックスの警告
     bool newFolder_ = false;         // 開いたばかりのフォルダ（最初の走査の結果で、打ち切ったことを知らせる）
     void scanDone();                 // 裏の走査が終わった
     std::string notice_;               // 下の帯に一時的に出す知らせ（「更新を読み直しました」など）
@@ -359,6 +354,7 @@ bool App::open(const std::string& path) {
         fitPageWidth();
         docMtime_ = mtimeOf(doc_.path);
         if (!openingHelp_) {   // 使い方は最近使ったものに入れない
+            pendingFirstDoc_ = false;
             lib_.addRecent(fs::u8path(doc_.path));
             lib_.save();
         }
@@ -372,9 +368,17 @@ bool App::open(const std::string& path) {
     return ok;
 }
 
+void App::openAny(const std::string& path) {
+    std::error_code ec;
+    const fs::path p = fs::u8path(path);
+    if (fs::is_directory(p, ec) || isIndexFile(p)) openFolder(path);
+    else open(path);
+}
+
 void App::openFolder(const std::string& path) {
-    if (!lib_.setFolder(fs::u8path(path))) {
-        logError("mdyomu: フォルダを開けない: " + path);
+    const bool index = isIndexFile(fs::u8path(path)) && !fs::is_directory(fs::u8path(path));
+    if (!(index ? lib_.setIndex(fs::u8path(path)) : lib_.setFolder(fs::u8path(path)))) {
+        logError((index ? "mdyomu: インデックスを開けない: " : "mdyomu: フォルダを開けない: ") + path);
         return;
     }
     lib_.tab = "files";
@@ -422,7 +426,8 @@ void App::poll() {
 void App::scanDone() {
     const bool changed = lib_.applyScan();
     lastScan_ = Clock::now();
-    if (pendingFirstDoc_ && !doc_.view) {
+    // インデックスは読み終わるまで最初の文書が決まらないので、別の文書を出していても開く（自分で何か開いたら pendingFirstDoc_ が落ちる）
+    if (pendingFirstDoc_ && (!doc_.view || !lib_.index().empty())) {
         pendingFirstDoc_ = false;
         const fs::path first = lib_.firstDocument();
         if (!first.empty()) open(pathString(first));
@@ -432,6 +437,18 @@ void App::scanDone() {
         if (lib_.truncated()) {
             notice_ = T("フォルダが大きいので、一覧は一部だけです", "The folder is large; only part of it is listed");
             noticeUntil_ = Clock::now() + std::chrono::seconds(4);
+        }
+    }
+    // インデックスで読み飛ばした所を下の帯で知らせる（全部は標準エラーに出る）
+    if (lib_.warnings() != shownWarnings_) {
+        shownWarnings_ = lib_.warnings();
+        if (!shownWarnings_.empty()) {
+            notice_ = T("インデックス: ", "Index: ") + shownWarnings_.front();
+            if (shownWarnings_.size() > 1) {
+                const std::string n = std::to_string(shownWarnings_.size() - 1);
+                notice_ += lang_ == "en" ? " (+" + n + " more)" : "（ほか " + n + " 件）";
+            }
+            noticeUntil_ = Clock::now() + std::chrono::seconds(8);
         }
     }
     if (changed) refreshFiles();
@@ -980,7 +997,7 @@ json App::uiState() const {
                 {"sidebarWidth", kSidebar},
                 {"toc", toc_},
                 {"tab", lib_.tab},
-                {"folder", folderLabel(lib_.folder())},
+                {"folder", lib_.label()},
                 {"files", files_},
                 {"recent", lib_.recentJson()},
                 {"current", currentHeading()},
@@ -1014,8 +1031,8 @@ void App::handleCommand(const json& c) {
     const std::string type = c.value("type", "");
     if (debug_) SDL_Log("mdyomu: command %s", c.dump().c_str());
     if (type == "open") {
-        static const SDL_DialogFileFilter filters[] = {{"Markdown", "md;markdown;mdown;mkd;txt"}, {"All files", "*"}};
-        SDL_ShowOpenFileDialog(&onOpenDialog, nullptr, win_, filters, 2, nullptr, false);
+        static const SDL_DialogFileFilter filters[] = {{"Markdown", "md;markdown;mdown;mkd;txt"}, {"Index (JSON)", "json;jsonc"}, {"All files", "*"}};
+        SDL_ShowOpenFileDialog(&onOpenDialog, nullptr, win_, filters, 3, nullptr, false);
     } else if (type == "openFolder") {
         SDL_ShowOpenFolderDialog(&onFolderDialog, nullptr, win_,
                                  lib_.folder().empty() ? nullptr : pathString(lib_.folder()).c_str(), false);
@@ -1212,7 +1229,7 @@ void App::handleEvent(const SDL_Event& e) {
         }
         if (e.user.code == 1) openFolder(*path);
         else if (e.user.code == 2) savePdf(*path);
-        else open(*path);
+        else openAny(*path);
         delete path;
         return;
     }
@@ -1228,11 +1245,7 @@ void App::handleEvent(const SDL_Event& e) {
         touch();
         break;
     case SDL_EVENT_DROP_FILE:
-        if (e.drop.data) {
-            std::error_code ec;
-            if (fs::is_directory(fs::u8path(e.drop.data), ec)) openFolder(e.drop.data);
-            else open(e.drop.data);
-        }
+        if (e.drop.data) openAny(e.drop.data);
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
         touch();
@@ -1650,7 +1663,11 @@ int App::run() {
         if (fs::exists(en, ec)) opt_.input = pathString(en);
     }
     if (!opt_.folder.empty()) {
-        lib_.setFolder(fs::u8path(opt_.folder));
+        const fs::path src = fs::u8path(opt_.folder);
+        if (!(isIndexFile(src) && !fs::is_directory(src) ? lib_.setIndex(src) : lib_.setFolder(src))) {
+            logError("mdyomu: 開けない: " + opt_.folder);
+            if (snapshot) return 1;
+        }
         lib_.tab = "files";
         newFolder_ = true;
         if (snapshot) {   // スナップショットは一覧が出るまで待つ（毎回同じ絵にする）

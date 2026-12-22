@@ -7,6 +7,7 @@ Open this page with F1 or "Help" in the top bar; press it again or Esc to go bac
 
 - Choose a file with "Open" in the top bar or Ctrl+O, or drop a file on the window. Markdown (.md etc.) and text (.txt) files are read
 - Open a folder (Ctrl+Shift+O, "Open folder" in the side panel, or drop a folder) to list its documents under "Files"
+- Open an index (a JSON file that lists documents) to show them under "Files" in the order, groups and titles it gives (see the README for the format)
 - A file that changes on disk is read again automatically. F5 / Ctrl+R also reload
 
 ## Viewing

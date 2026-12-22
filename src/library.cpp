@@ -6,6 +6,7 @@
 #include <deque>
 #include <functional>
 #include <fstream>
+#include <iterator>
 
 #include "document.hpp"
 
@@ -20,6 +21,9 @@ constexpr int kMaxDepth = 8;           // これより深いフォルダは見�
 constexpr size_t kMaxEntries = 5000;   // 一覧の項目の上限
 constexpr size_t kMaxVisits = 20000;   // 見るフォルダの中身の上限（Markdown の少ない大きなフォルダを全部歩かないように）
 constexpr size_t kMaxRecents = 20;
+constexpr int kMaxGroupDepth = 16;     // インデックスのグループの入れ子の上限
+constexpr size_t kMaxWarnings = 100;   // 覚えておく警告の上限
+constexpr std::uintmax_t kMaxIndexBytes = 4 * 1024 * 1024;   // これより大きい JSON はインデックスとして読まない
 
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -53,6 +57,11 @@ bool isMarkdownFile(const fs::path& p) {
 bool isTextFile(const fs::path& p) { return lower(pathString(p.extension())) == ".txt"; }
 
 bool isDocumentFile(const fs::path& p) { return isMarkdownFile(p) || isTextFile(p); }
+
+bool isIndexFile(const fs::path& p) {
+    const std::string ext = lower(pathString(p.extension()));
+    return ext == ".json" || ext == ".jsonc";
+}
 
 json Settings::toJson() const {
     return json{{"lang", lang}, {"theme", theme}, {"font", font}, {"view", view}, {"writing", writing}, {"paper", paper}, {"spread", spread}, {"spreadCover", spreadCover},
@@ -129,9 +138,10 @@ void Library::load(const fs::path& prefDir) {
         tab = j.value("tab", tab);
         if (j.contains("settings")) settings.fromJson(j["settings"]);
         loaded = true;
-        const std::string folder = j.value("folder", "");
+        const std::string folder = j.value("folder", ""), index = j.value("index", "");
         std::error_code ec;
-        if (!folder.empty() && fs::is_directory(fs::u8path(folder), ec)) setFolder(fs::u8path(folder));
+        if (!index.empty() && fs::is_regular_file(fs::u8path(index), ec)) setIndex(fs::u8path(index));
+        else if (!folder.empty() && fs::is_directory(fs::u8path(folder), ec)) setFolder(fs::u8path(folder));
     } catch (const std::exception& ex) {
         logError(std::string("mdyomu: ") + pathString(prefFile_) + ": " + ex.what());
     }
@@ -142,7 +152,8 @@ void Library::save() const {
     json j;
     j["recent"] = json::array();
     for (const fs::path& r : recents_) j["recent"].push_back(pathString(r));
-    j["folder"] = folder_.empty() ? std::string() : pathString(folder_);
+    j["folder"] = folder_.empty() || !index_.empty() ? std::string() : pathString(folder_);
+    j["index"] = index_.empty() ? std::string() : pathString(index_);
     j["tab"] = tab;
     j["settings"] = settings.toJson();
     // 書きかけで落ちても前の状態が残るよう、別の名前に書いてから置き換える
@@ -163,14 +174,37 @@ bool Library::setFolder(const fs::path& dir) {
     std::error_code ec;
     const fs::path abs = fs::weakly_canonical(fs::absolute(dir, ec), ec);
     if (!fs::is_directory(abs, ec)) return false;
+    setSource(abs, {});
+    return true;
+}
+
+bool Library::setIndex(const fs::path& file) {
+    std::error_code ec;
+    const fs::path abs = fs::weakly_canonical(fs::absolute(file, ec), ec);
+    if (!fs::is_regular_file(abs, ec)) return false;
+    setSource(abs.parent_path(), abs);
+    return true;
+}
+
+void Library::setSource(const fs::path& folder, const fs::path& index) {
     stopScan();
-    if (abs != folder_) collapsed_.clear();
-    folder_ = abs;
+    if (folder != folder_ || index != index_) openState_.clear();
+    folder_ = folder;
+    index_ = index;
+    title_.clear();
+    warnings_.clear();
     entries_.clear();
     truncated_ = false;
     lastScanMs_ = 0.0;
     startScan();
-    return true;
+}
+
+std::string Library::label() const {
+    if (folder_.empty()) return std::string();
+    if (!index_.empty()) return title_.empty() ? pathString(index_.filename()) : title_;
+    // / や C:\ のように名前の無いフォルダは、パスそのものを出す（空だと UI は「フォルダ無し」と見る）
+    const std::string name = pathString(folder_.filename());
+    return name.empty() ? pathString(folder_) : name;
 }
 
 struct Library::ScanBudget {
@@ -181,21 +215,101 @@ struct Library::ScanBudget {
     bool stop() const { return truncated || cancel->load(); }
 };
 
+/// フォルダの走査の仕方（フォルダを開いたときは既定のまま。インデックスの "dir" で変える）
+struct Library::ScanOptions {
+    int depth = 0;                       ///< 直下の深さ
+    bool newestFirst = false;            ///< ファイルを更新日の新しい順に並べる（既定は名前順）
+    std::vector<std::string> exclude;    ///< 出さないもの（* と ? の使える名前。/ を含めば走査の根からのパス）
+    std::string keyPrefix;               ///< 開閉の鍵の前に付ける（同じフォルダを 2 か所に出したときに分ける）
+};
+
 namespace {
 
 /// 走査で読んだフォルダ 1 つ（幅優先で読み、あとで深さ優先に並べる）
 struct ScanNode {
     FileEntry entry;                 ///< このフォルダ（根は使わない）
     std::vector<size_t> dirs;        ///< 子のフォルダ（nodes の添字。名前順）
-    std::vector<FileEntry> files;    ///< 直下の Markdown（名前順）
+    std::vector<FileEntry> files;    ///< 直下の文書（並べる順）
+    std::string rel;                 ///< 走査の根からのパス（/ 区切り。根は空）
 };
+
+/// * と ? だけの照合（大文字小文字は区別しない。? は UTF-8 の 1 文字）
+bool globMatch(const std::string& pattern, const std::string& text) {
+    size_t p = 0, t = 0, star = std::string::npos, mark = 0;
+    auto next = [&](size_t i) {
+        ++i;
+        while (i < text.size() && (static_cast<unsigned char>(text[i]) & 0xC0) == 0x80) ++i;
+        return i;
+    };
+    while (t < text.size()) {
+        if (p < pattern.size() && pattern[p] == '*') {
+            star = p++;
+            mark = t;
+        } else if (p < pattern.size() && pattern[p] == '?') {
+            ++p;
+            t = next(t);
+        } else if (p < pattern.size() && pattern[p] == text[t]) {
+            ++p;
+            ++t;
+        } else if (star != std::string::npos) {
+            p = star + 1;
+            t = mark = next(mark);
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.size() && pattern[p] == '*') ++p;
+    return p == pattern.size();
+}
+
+/// 除外の書き方に当たるか。/ を含まない書き方は名前だけ、含む書き方は走査の根からのパスと比べる
+bool excluded(const std::vector<std::string>& patterns, const std::string& name, const std::string& rel) {
+    for (const std::string& pat : patterns) {
+        if (globMatch(lower(pat), lower(pat.find('/') == std::string::npos ? name : rel))) return true;
+    }
+    return false;
+}
+
+/// JSON のコメント（// と /* */）と末尾のカンマを空白にする（行と桁は変えない。エラーの位置がずれないように）
+std::string stripJsonComments(std::string s) {
+    size_t comma = std::string::npos;   // 直前の意味のある字がカンマなら、その位置
+    for (size_t i = 0; i < s.size();) {
+        const char c = s[i];
+        if (c == '"') {
+            comma = std::string::npos;
+            for (++i; i < s.size() && s[i] != '"'; ++i) {
+                if (s[i] == '\\') ++i;
+            }
+            ++i;
+        } else if (c == '/' && i + 1 < s.size() && s[i + 1] == '/') {
+            while (i < s.size() && s[i] != '\n') s[i++] = ' ';
+        } else if (c == '/' && i + 1 < s.size() && s[i + 1] == '*') {
+            const size_t e = s.find("*/", i + 2);
+            if (e == std::string::npos) return s;   // 閉じていないコメントはそのまま（読むときに誤りになる）
+            for (; i < e + 2; ++i) {
+                if (s[i] != '\n') s[i] = ' ';
+            }
+        } else {
+            if (c == ',') {
+                comma = i;
+            } else if ((c == ']' || c == '}') && comma != std::string::npos) {
+                s[comma] = ' ';
+                comma = std::string::npos;
+            } else if (!std::isspace(static_cast<unsigned char>(c))) {
+                comma = std::string::npos;
+            }
+            ++i;
+        }
+    }
+    return s;
+}
 
 } // namespace
 
-void Library::scanTree(const fs::path& root, std::vector<FileEntry>& out, ScanBudget& b) {
+void Library::scanTree(const fs::path& root, const ScanOptions& opt, std::vector<FileEntry>& out, ScanBudget& b) {
     // 浅い階層から読む（深さ優先だと、名前順で前にある大きなフォルダが上限を使い切り、後ろのフォルダが出ない）
     std::vector<ScanNode> nodes(1);
-    nodes[0].entry = FileEntry{std::string(), root, -1, true};
+    nodes[0].entry = FileEntry{std::string(), root, -1, true};   // 深さは根の直下を 0 として数え、出すときに opt.depth を足す
     std::deque<size_t> queue{0};
     auto byName = [](const FileEntry& x, const FileEntry& y) { return lower(x.name) < lower(y.name); };
     while (!queue.empty() && !b.stop()) {
@@ -203,6 +317,7 @@ void Library::scanTree(const fs::path& root, std::vector<FileEntry>& out, ScanBu
         queue.pop_front();
         const fs::path dir = nodes[n].entry.path;
         const int depth = nodes[n].entry.depth + 1;   // 中身の深さ
+        const std::string relDir = nodes[n].rel.empty() ? std::string() : nodes[n].rel + "/";
         std::vector<FileEntry> dirs, files;
         std::error_code ec;
         for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
@@ -215,21 +330,33 @@ void Library::scanTree(const fs::path& root, std::vector<FileEntry>& out, ScanBu
             --b.visits;
             const fs::path p = it->path();
             const std::string name = pathString(p.filename());
+            if (excluded(opt.exclude, name, relDir + name)) continue;
             std::error_code e2;
             // シンボリックリンク・ジャンクションのフォルダはたどらない（輪になったり、フォルダの外へ出たりする）
             if (it->symlink_status(e2).type() == fs::file_type::directory) {
-                if (depth + 1 < kMaxDepth && !skipDir(name)) dirs.push_back(FileEntry{name, p, depth, true});
+                if (depth + 1 < kMaxDepth && !skipDir(name)) dirs.push_back(FileEntry{name, p, depth, true, opt.keyPrefix + pathString(p)});
             } else if (isDocumentFile(p)) {
                 files.push_back(FileEntry{name, p, depth, false});
             }
         }
         std::sort(dirs.begin(), dirs.end(), byName);
         std::sort(files.begin(), files.end(), byName);
+        if (opt.newestFirst) {   // 同じ時刻なら名前順のまま
+            std::map<fs::path, fs::file_time_type> times;
+            for (const FileEntry& f : files) {
+                std::error_code e2;
+                const fs::file_time_type t = fs::last_write_time(f.path, e2);
+                times[f.path] = e2 ? fs::file_time_type::min() : t;
+            }
+            std::stable_sort(files.begin(), files.end(),
+                             [&](const FileEntry& x, const FileEntry& y) { return times[x.path] > times[y.path]; });
+        }
         nodes[n].files = std::move(files);
         for (FileEntry& d : dirs) {
             nodes[n].dirs.push_back(nodes.size());
             queue.push_back(nodes.size());
-            nodes.push_back(ScanNode{std::move(d), {}, {}});
+            const std::string rel = relDir + d.name;
+            nodes.push_back(ScanNode{std::move(d), {}, {}, rel});
         }
     }
     // 深さ優先に並べる（フォルダが先、ファイルが後）。Markdown を 1 つも含まないフォルダは出さない
@@ -244,6 +371,7 @@ void Library::scanTree(const fs::path& root, std::vector<FileEntry>& out, ScanBu
             }
             --b.entries;
             dst.push_back(nodes[c].entry);
+            dst.back().depth += opt.depth;
             for (FileEntry& e : sub) dst.push_back(std::move(e));
         }
         for (const FileEntry& f : nodes[n].files) {
@@ -253,9 +381,144 @@ void Library::scanTree(const fs::path& root, std::vector<FileEntry>& out, ScanBu
             }
             --b.entries;
             dst.push_back(f);
+            dst.back().depth += opt.depth;
         }
     };
     emit(0, out);
+}
+
+/**
+ * インデックスの items を一覧にする。書式の違う項目・無いファイルは飛ばして warnings に残す。
+ * 項目: "a.md" / {"file", "title"} / {"group", "open", "items"} / {"dir", "sort", "exclude"}（group と一緒にも書ける）
+ */
+struct Library::IndexReader {
+    fs::path base;                        ///< インデックスのあるフォルダ
+    std::vector<std::string>& warnings;
+    ScanBudget& b;
+
+    void warn(const std::string& at, const std::string& what) {
+        if (warnings.size() < kMaxWarnings) warnings.push_back(at + ": " + what);
+    }
+
+    /// パスを直す。別のコンピューターを指すものは開かない（文書のリンクと同じ。インデックス自身がそこにあれば別）
+    bool resolve(const std::string& at, const std::string& s, fs::path& out) {
+        const fs::path rel = fs::u8path(s);
+        out = (rel.is_absolute() ? rel : base / rel).lexically_normal().make_preferred();
+        if (!out.has_filename()) out = out.parent_path();   // "docs/" の最後の区切り
+        if (typeset::md::reachesNetwork(pathString(out)) && !typeset::md::reachesNetwork(pathString(base))) {
+            warn(at, "ネットワークのパスは開きません: " + s);
+            return false;
+        }
+        return true;
+    }
+
+    /// 文字列の値を読む。無ければ空、文字列でなければ警告して空
+    std::string str(const json& j, const char* key, const std::string& at) {
+        const auto it = j.find(key);
+        if (it == j.end()) return {};
+        if (it->is_string()) return it->get<std::string>();
+        warn(at, std::string("\"") + key + "\" は文字列で書いてください");
+        return {};
+    }
+
+    void file(const std::string& at, const std::string& s, const std::string& title, int depth, std::vector<FileEntry>& out) {
+        fs::path p;
+        if (!resolve(at, s, p)) return;
+        std::error_code ec;
+        if (!fs::is_regular_file(p, ec)) return warn(at, "ファイルがありません: " + s);
+        if (!isDocumentFile(p)) return warn(at, "Markdown かテキストではありません: " + s);
+        if (b.entries == 0) {
+            b.truncated = true;
+            return;
+        }
+        --b.entries;
+        out.push_back(FileEntry{title.empty() ? pathString(p.filename()) : title, p, depth, false});
+    }
+
+    void dir(const json& j, const std::string& at, int depth, std::vector<FileEntry>& out) {
+        const std::string s = str(j, "dir", at);
+        fs::path p;
+        if (s.empty() || !resolve(at, s, p)) return;
+        std::error_code ec;
+        if (!fs::is_directory(p, ec)) return warn(at, "フォルダがありません: " + s);
+        ScanOptions opt;
+        opt.depth = depth;
+        opt.keyPrefix = at + "|";
+        const std::string sort = str(j, "sort", at);
+        if (sort == "mtime") opt.newestFirst = true;
+        else if (!sort.empty() && sort != "name") warn(at, "\"sort\" は name か mtime です: " + sort);
+        if (const auto it = j.find("exclude"); it != j.end()) {
+            if (it->is_string()) opt.exclude.push_back(it->get<std::string>());
+            else if (it->is_array() && std::all_of(it->begin(), it->end(), [](const json& e) { return e.is_string(); }))
+                opt.exclude = it->get<std::vector<std::string>>();
+            else warn(at, "\"exclude\" は文字列か文字列の配列で書いてください");
+        }
+        scanTree(p, opt, out, b);
+    }
+
+    void items(const json& list, const std::string& at, int depth, std::vector<FileEntry>& out) {
+        if (!list.is_array()) return warn(at, "配列で書いてください");
+        for (size_t i = 0; i < list.size() && !b.stop(); ++i) item(list[i], at + "[" + std::to_string(i) + "]", depth, out);
+    }
+
+    void item(const json& j, const std::string& at, int depth, std::vector<FileEntry>& out) {
+        if (j.is_string()) return file(at, j.get<std::string>(), {}, depth, out);
+        if (!j.is_object()) return warn(at, "文字列か { } で書いてください");
+        if (j.contains("file")) {
+            const std::string s = str(j, "file", at);
+            if (!s.empty()) file(at, s, str(j, "title", at), depth, out);
+            return;
+        }
+        if (!j.contains("group")) {
+            if (j.contains("dir")) dir(j, at, depth, out);
+            else warn(at, "\"file\"・\"group\"・\"dir\" のどれかが要ります");
+            return;
+        }
+        const std::string name = str(j, "group", at);
+        if (name.empty()) return warn(at, "\"group\" に名前がありません");
+        if (depth >= kMaxGroupDepth) return warn(at, "グループの入れ子が深すぎます");
+        if (!j.contains("items") && !j.contains("dir")) return warn(at, "グループに \"items\" か \"dir\" がありません");
+        if (b.entries == 0) {
+            b.truncated = true;
+            return;
+        }
+        FileEntry g{name, {}, depth, true, at + "|" + name, true};
+        if (const auto it = j.find("open"); it != j.end()) {
+            if (it->is_boolean()) g.open = it->get<bool>();
+            else warn(at, "\"open\" は true か false です");
+        }
+        std::vector<FileEntry> sub;
+        --b.entries;
+        if (j.contains("items")) items(j["items"], at + ".items", depth + 1, sub);
+        if (j.contains("dir")) dir(j, at, depth + 1, sub);
+        if (sub.empty()) {   // 中身の無いグループは、フォルダと同じく出さない
+            ++b.entries;
+            return;
+        }
+        out.push_back(std::move(g));
+        out.insert(out.end(), std::make_move_iterator(sub.begin()), std::make_move_iterator(sub.end()));
+    }
+};
+
+void Library::scanIndex(ScanResult& r, ScanBudget& b) {
+    try {
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(r.index, ec);
+        if (ec) throw std::runtime_error("開けません");
+        if (size > kMaxIndexBytes) throw std::runtime_error("大きすぎます");
+        std::ifstream in(r.index, std::ios::binary);
+        if (!in) throw std::runtime_error("開けません");
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const json j = json::parse(stripJsonComments(text));   // BOM は parse が読み飛ばす
+        if (!j.is_object() || !j.contains("items")) throw std::runtime_error("\"items\" がありません");
+        IndexReader reader{r.folder, r.warnings, b};
+        r.title = reader.str(j, "title", "title");
+        reader.items(j["items"], "items", 0, r.entries);
+    } catch (const std::exception& ex) {
+        r.failed = true;
+        r.entries.clear();
+        r.warnings.assign(1, ex.what());
+    }
 }
 
 Library::~Library() { stopScan(); }
@@ -273,22 +536,22 @@ void Library::startScan() {
     if (folder_.empty() || busy_) return;
     if (worker_.joinable()) worker_.join();   // 前の走査（終わっている）
     busy_ = true;
-    const fs::path dir = folder_;
-    worker_ = std::thread([this, dir] {
+    ScanResult start;
+    start.folder = folder_;
+    start.index = index_;
+    worker_ = std::thread([this, r = std::move(start)]() mutable {
         const auto t0 = std::chrono::steady_clock::now();
-        std::vector<FileEntry> next;
         ScanBudget b;
         b.cancel = &cancel_;
-        scanTree(dir, next, b);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (r.index.empty()) scanTree(r.folder, ScanOptions{}, r.entries, b);
+        else scanIndex(r, b);
+        r.truncated = b.truncated;
+        r.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (cancel_) return;
         {
             std::lock_guard<std::mutex> lk(m_);
             ready_ = true;
-            resFolder_ = dir;
-            res_ = std::move(next);
-            resTruncated_ = b.truncated;
-            resMs_ = ms;
+            res_ = std::move(r);
         }
         busy_ = false;
         if (onScanDone) onScanDone();
@@ -300,22 +563,30 @@ void Library::waitScan() {
 }
 
 bool Library::applyScan() {
-    std::vector<FileEntry> next;
+    ScanResult next;
     {
         std::lock_guard<std::mutex> lk(m_);
         if (!ready_) return false;
         ready_ = false;
-        if (resFolder_ != folder_) return false;   // 走査の間に別のフォルダを開いた
         next = std::move(res_);
-        truncated_ = resTruncated_;
-        lastScanMs_ = resMs_;
     }
-    const bool changed = next.size() != entries_.size() ||
-                         !std::equal(next.begin(), next.end(), entries_.begin(), [](const FileEntry& a, const FileEntry& b) {
-                             return a.path == b.path && a.dir == b.dir;
-                         });
-    if (changed) entries_ = std::move(next);
+    if (next.folder != folder_ || next.index != index_) return false;   // 走査の間に別のものを開いた
+    lastScanMs_ = next.ms;
+    if (next.warnings != warnings_) {   // 走査し直すたびに同じ警告を出さない
+        warnings_ = std::move(next.warnings);
+        for (const std::string& w : warnings_) logError("mdyomu: " + pathString(index_) + ": " + w);
+    }
+    if (next.failed) return false;   // 書きかけで読めないときは、前の一覧のまま
+    truncated_ = next.truncated;
+    const bool changed = next.entries != entries_ || next.title != title_;
+    title_ = std::move(next.title);
+    if (changed) entries_ = std::move(next.entries);
     return changed;
+}
+
+bool Library::isOpen(const FileEntry& e) const {
+    const auto it = openState_.find(e.key);
+    return it == openState_.end() ? e.open : it->second;
 }
 
 std::vector<const FileEntry*> Library::visible() const {
@@ -327,7 +598,7 @@ std::vector<const FileEntry*> Library::visible() const {
             hideBelow = -1;
         }
         out.push_back(&e);
-        if (e.dir && collapsed_.count(e.path)) hideBelow = e.depth;
+        if (e.dir && !isOpen(e)) hideBelow = e.depth;
     }
     return out;
 }
@@ -337,7 +608,7 @@ fs::path Library::activate(size_t visibleIndex) {
     if (visibleIndex >= v.size()) return {};
     const FileEntry& e = *v[visibleIndex];
     if (!e.dir) return e.path;
-    if (!collapsed_.erase(e.path)) collapsed_.insert(e.path);
+    openState_[e.key] = !isOpen(e);
     return {};
 }
 
@@ -347,7 +618,7 @@ json Library::filesJson(const fs::path& current) const {
         json item{{"n", e->name}, {"d", e->depth}};
         if (e->dir) {
             item["dir"] = true;
-            item["open"] = collapsed_.count(e->path) == 0;
+            item["open"] = isOpen(*e);
         } else if (e->path == current) {
             item["cur"] = true;
         }
@@ -357,6 +628,15 @@ json Library::filesJson(const fs::path& current) const {
 }
 
 fs::path Library::firstDocument() const {
+    if (!index_.empty()) {   // 書いた順で、開いているグループの中を先に。まだ読めていなければ空（読み終わってから開く）
+        for (const FileEntry* e : visible()) {
+            if (!e->dir) return e->path;
+        }
+        for (const FileEntry& e : entries_) {
+            if (!e.dir) return e.path;
+        }
+        return {};
+    }
     // 直下の README / index を優先し、無ければ最初のファイル。走査がまだなら直下だけを見る（走査を待たない）
     if (entries_.empty() && !folder_.empty()) {
         std::vector<fs::path> files;
