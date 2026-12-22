@@ -47,7 +47,7 @@ RUN if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then \
     fi
 ENV PATH="$VCPKG_ROOT:$PATH"
 
-# Rust（PocketJS の実行時ライブラリ。tools/rust_licenses.py も cargo を使う）
+# Rust（PocketJS の実行時ライブラリ。kzpocket の tools/rust_licenses.py も cargo を使う）
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path \
     && chmod -R a+rwX "$CARGO_HOME" "$RUSTUP_HOME"
