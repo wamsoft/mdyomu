@@ -7,6 +7,8 @@
 ;   ダイアログか /ALLUSERS ですべてのユーザー（Program Files）にも入れられる
 ; - スタートメニューの項目、任意でデスクトップのアイコン、任意で .md の「プログラムから開く」への登録
 ;   （既定のアプリは奪わない。OpenWithProgids に足すだけ）
+; - 署名するときは /DSignWith=<名前> と /S<名前>=<コマンド> を足す（package.py --sign）。インストーラと、
+;   入れた先に置くアンインストーラに署名が付く。中身の exe は固める前に署名しておく
 ; - アンインストールしても設定（%APPDATA%\wamsoft\mdyomu）は残す
 
 #ifndef AppVersion
@@ -45,6 +47,12 @@ LicenseFile={#SourceDir}\licenses\LICENSE-mdyomu.txt
 #endif
 ChangesAssociations=yes
 SetupLogging=yes
+#ifdef SignWith
+SignTool={#SignWith}
+SignedUninstaller=yes
+; やり直しは tools/sign_windows.py がする
+SignToolRetryCount=0
+#endif
 
 [Languages]
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"

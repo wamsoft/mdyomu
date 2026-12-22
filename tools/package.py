@@ -5,6 +5,7 @@ mdyomu の配布物を作る（ビルド済みのツリーから）。
     python tools/package.py build/x64-windows              # 配置版とインストーラ版の両方を dist/ に
     python tools/package.py build/x64-windows --kind portable
     python tools/package.py build/arm64-osx --version 0.1.0
+    python tools/package.py --from-stage <フォルダ> --version 0.1.0 --sign   # 組み立て済みの中身に署名して包む（Windows）
 
 作るもの（<v> は版、<a> は x64 / arm64）:
 
@@ -18,6 +19,10 @@ mdyomu の配布物を作る（ビルド済みのツリーから）。
       macOS    mdyomu-<v>-macos-<a>.dmg          mdyomu.app と Applications への別名（hdiutil が要る）
 
 配置版は portable.txt を同梱し、設定を同じフォルダの settings/ に置く（ユーザーのフォルダに書かない）。
+Windows の署名は、ビルドとは別のところで付ける（リリースの sign-windows ジョブ。署名の権限をビルドのジョブに渡さない
+ため）。ビルドの側が dist/ に残した中身のフォルダ 2 つ（mdyomu-<v>-windows-<a> と …-setup）を --from-stage で渡すと、
+実行ファイルに署名 → zip と Inno Setup で包む → アンインストーラとインストーラに署名、の順に進める（tools/sign_windows.py）。
+
 インストーラ版と macOS は OS の決まった場所（%APPDATA% / ~/Library/Application Support / ~/.local/share）に置く。
 
 data/ には UI（mdyomu.pkb）・ようこそ（welcome*.md）・フォント（download_fonts.py で取ったもの）・MicroTeX の資源
@@ -27,6 +32,7 @@ data/ には UI（mdyomu.pkb）・ようこそ（welcome*.md）・フォント�
 """
 
 import argparse
+import filecmp
 import os
 import re
 import shutil
@@ -36,7 +42,12 @@ import tarfile
 import time
 import zipfile
 
+import sign_windows
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# 自分たちの名前で署名する実行ファイル（配布物の中の相対の場所）。他社のものは入れない
+OWN_BINARIES = ("mdyomu.exe",)
 
 # 配布に要るフォント（無ければ download_fonts.py を走らせる）
 FONTS = [
@@ -362,22 +373,76 @@ def portable(cache, build, exe, out_dir, osname, arch, version):
     return out
 
 
-def installer_windows(cache, build, exe, out_dir, arch, version):
+def find_iscc():
     iscc = shutil.which("iscc") or shutil.which("ISCC")
     for p in (r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe", r"C:\Program Files\Inno Setup 6\ISCC.exe"):
         if not iscc and os.path.isfile(p):
             iscc = p
-    if not iscc:
+    return iscc
+
+
+def installer_windows(cache, build, exe, out_dir, arch, version):
+    if not find_iscc():
         warn("Inno Setup（iscc）が無いのでインストーラを作らない")
         return None
     stage = os.path.join(out_dir, f"mdyomu-{version}-windows-{arch}-setup")
     stage_tree(cache, build, exe, stage, "windows", version, "installer")
-    args = [iscc, "/Q", f"/DAppVersion={version}", f"/DSourceDir={stage}", f"/DOutputDir={out_dir}"]
+    return compile_installer(stage, out_dir, arch, version)
+
+
+def compile_installer(stage, out_dir, arch, version, sign=False):
+    """中身のフォルダを Inno Setup で固める。sign ならアンインストーラとインストーラにも署名する"""
+    args = [find_iscc(), "/Q", f"/DAppVersion={version}", f"/DSourceDir={stage}", f"/DOutputDir={out_dir}"]
     if os.path.isfile(os.path.join(stage, "licenses", "LICENSE-mdyomu.txt")):
         args.append("/DHasLicense=1")
+    if sign:
+        args += ["/DSignWith=ownsign", sign_windows.inno_sign_tool("ownsign")]
     args.append(os.path.join(ROOT, "packaging", "windows", "mdyomu.iss"))
     subprocess.run(args, check=True)
     return os.path.join(out_dir, f"mdyomu-{version}-windows-{arch}-setup.exe")
+
+
+def programs(folder):
+    """フォルダの中の exe / dll（相対の場所。区切りは /）"""
+    return sorted(os.path.relpath(os.path.join(d, n), folder).replace(os.sep, "/")
+                  for d, _, files in os.walk(folder) for n in files if n.lower().endswith((".exe", ".dll")))
+
+
+def windows_from_stage(stage_dir, out_dir, arch, version, sign):
+    """ビルドの側で組み立てた中身（配置版とインストーラ版のフォルダ）を包む。sign なら署名も付ける"""
+    stem = f"mdyomu-{version}-windows-{arch}"
+    tree, setup_tree = os.path.join(stage_dir, stem), os.path.join(stage_dir, stem + "-setup")
+    for d in (tree, setup_tree):
+        if not os.path.isdir(d):
+            die(f"{d} が無い（先にビルドの側で package.py を走らせる）")
+    if not find_iscc():
+        die("Inno Setup（iscc）が無い")
+    if programs(tree) != programs(setup_tree):
+        die("配置版とインストーラ版で実行ファイルの顔ぶれが違う")
+    for name in OWN_BINARIES:
+        if name not in programs(tree):
+            die(f"{tree} に {name} が無い")
+    if sign:
+        publisher = sign_windows.need_env("ARTIFACT_SIGNING_PUBLISHER")
+        # 他社のものはその署名のまま配る。署名が無いなら、どう扱うかを人が決めるまで止める
+        for name in programs(tree):
+            if name not in OWN_BINARIES and sign_windows.signature(os.path.join(tree, name))["status"] != "Valid":
+                die(f"{name} に有効な署名が無い（自分たちのものなら OWN_BINARIES に足す）")
+        for name in OWN_BINARIES:
+            # 同じものに 2 度署名しない: 配置版のものに署名し、インストーラ版には写す
+            a, b = os.path.join(tree, name), os.path.join(setup_tree, name)
+            if not filecmp.cmp(a, b, shallow=False):
+                die(f"配置版とインストーラ版の {name} が違う")
+            sign_windows.sign(a, publisher)
+            shutil.copy2(a, b)
+    archive = os.path.join(out_dir, stem + ".zip")
+    if os.path.exists(archive):
+        os.remove(archive)
+    make_zip(tree, archive)
+    setup = compile_installer(setup_tree, out_dir, arch, version, sign)
+    if sign:
+        sign_windows.verify(setup, publisher)
+    return [archive, setup]
 
 
 def is_program(path):
@@ -475,11 +540,25 @@ def main():
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("build", help="ビルドのフォルダ（build/<preset>）")
+    ap.add_argument("build", nargs="?", help="ビルドのフォルダ（build/<preset>）")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"), help="出力先（既定 dist/）")
     ap.add_argument("--version", default=None, help="版（既定は CMakeLists.txt の project VERSION）")
     ap.add_argument("--kind", choices=("all", "portable", "installer"), default="all")
+    ap.add_argument("--from-stage", metavar="DIR", help="組み立て済みの中身から Windows の配布物を作る（build は渡さない）")
+    ap.add_argument("--sign", action="store_true", help="署名する（--from-stage のとき。tools/sign_windows.py）")
     args = ap.parse_args()
+    if bool(args.build) == bool(args.from_stage):
+        ap.error("build か --from-stage のどちらか一方を渡す")
+    if args.sign and not args.from_stage:
+        ap.error("--sign は --from-stage と一緒に使う")
+
+    if args.from_stage:
+        out_dir = os.path.abspath(args.out)
+        os.makedirs(out_dir, exist_ok=True)
+        for m in windows_from_stage(os.path.abspath(args.from_stage), out_dir, "x64",
+                                    args.version or project_version(), args.sign):
+            print(m)
+        return
 
     build = os.path.abspath(args.build)
     cache = read_cache(build)
