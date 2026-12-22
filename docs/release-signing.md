@@ -73,15 +73,16 @@ az role assignment create --assignee-object-id $principal --assignee-principal-t
 
 ```powershell
 $reviewers = "wtnbgo", "yukidaore" | ForEach-Object { @{ type = "User"; id = [int](gh api "users/$_" --jq .id) } }
-@{ prevent_self_review = $false; reviewers = @($reviewers)
+@{ prevent_self_review = $false; can_admins_bypass = $false; reviewers = @($reviewers)
    deployment_branch_policy = @{ protected_branches = $false; custom_branch_policies = $true } } |
   ConvertTo-Json -Depth 4 | gh api -X PUT "repos/wamsoft/$repo/environments/release" --input -
 gh api -X POST "repos/wamsoft/$repo/environments/release/deployment-branch-policies" -f name="v*" -f type=tag
 gh api -X POST "repos/wamsoft/$repo/environments/release/deployment-branch-policies" -f name=main -f type=branch
 ```
 
-続けて画面で、Settings → Environments → release の
-**Allow administrators to bypass configured protection rules** を外します。
+`can_admins_bypass` は、管理者が承認やタグの制限を素通りできる設定を切るものです。最初のコマンドの出力で `false` に
+なっているかを見て、違えば画面（Settings → Environments → release の
+Allow administrators to bypass configured protection rules）で外します。
 
 environment は**守りを付けてから** secrets を入れます。存在しない environment を workflow が指すと、GitHub は守りの無いものを
 黙って作るので、消してしまったときは作り直すまでタグを push しないでください。
