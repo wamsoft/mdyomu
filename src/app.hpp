@@ -10,7 +10,7 @@ namespace mdyomu {
 
 struct AppOptions {
     std::string input;           ///< 開く文書（UTF-8）
-    std::string folder;          ///< 開くフォルダ（UTF-8。input が空ならその中の最初の文書を開く）
+    std::string folder;          ///< 開くフォルダかインデックス（UTF-8。input が空ならその中の最初の文書を開く）
     LoadOptions load;
     float zoom = 1.0f;
     bool reflow = true;          ///< 窓の幅で組み直す

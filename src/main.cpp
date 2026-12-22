@@ -1,7 +1,7 @@
 /**
  * mdyomu — jtypeset で Markdown を組んで読むデスクトップ用ビューワー
  *
- *     mdyomu [options] [input.md | folder]
+ *     mdyomu [options] [input.md | folder | index.json]
  *
  * 窓での操作:
  *  - ホイール・↑↓・PageUp/PageDown・Home/End でスクロール、Shift+ホイール・←→ で横スクロール（文書が窓より広いとき）
@@ -23,6 +23,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "app.hpp"
+#include "library.hpp"
 #include "typeset/font/font_files.hpp"
 
 #ifdef _WIN32
@@ -40,7 +41,7 @@ namespace {
 #endif
 
 const char* kUsage =
-    "usage: mdyomu [options] [input.md | folder]\n"
+    "usage: mdyomu [options] [input.md | folder | index.json]\n"
     "\n"
     "  -v, --version         版を表示して終わる\n"
     "  --set KEY=VALUE       設定を 1 つ上書きする（front matter と同じキー。複数可）\n"
@@ -164,7 +165,8 @@ int run(int argc, char** argv) {
     if (!o.input.empty()) {
         o.input = pathString(fs::absolute(fs::u8path(o.input)));
         std::error_code ec;
-        if (fs::is_directory(fs::u8path(o.input), ec)) {   // フォルダを渡されたらフォルダとして開く
+        // フォルダか、文書を並べたインデックス（.json）を渡されたら、左の欄に一覧を出す
+        if (fs::is_directory(fs::u8path(o.input), ec) || isIndexFile(fs::u8path(o.input))) {
             o.folder = o.input;
             o.input.clear();
         }
