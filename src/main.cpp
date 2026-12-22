@@ -199,6 +199,13 @@ int run(int argc, char** argv) {
         fontDirs = typeset::font::appFontDirs("JTYPESET_FONT_PATH", &configError);
         if (!configError.empty()) std::fprintf(stderr, "warning: フォントの設定ファイルを読めません: %s\n", configError.c_str());
         fontDirs.push_back(pathString(root / "data"));
+        // 同じファイルの "defaults" は設定の既定（本人が変えていない項目に効く）
+        const std::string config = typeset::font::appConfigPath();
+        std::vector<std::string> warnings;
+        o.defaults = settingsDefaults(fs::u8path(config), warnings);
+        if (configError.empty()) {   // JSON として読めないときの警告は上で出している
+            for (const std::string& w : warnings) std::fprintf(stderr, "warning: %s: %s\n", config.c_str(), w.c_str());
+        }
     }
     // ☰ ▾ ▸ ▴ などの記号は Noto Sans JP に無いので、同梱の Noto Sans Symbols 2 で補う（どの OS でも同じ字形にする）
     for (const char* f : {"data/NotoSansJP-Regular.otf", "data/NotoSansSymbols2-Regular.ttf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc",

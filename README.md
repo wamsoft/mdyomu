@@ -213,6 +213,39 @@ mdyomu --export-pdf out.pdf report.md  # 窓を出さずに PDF に書き出す�
 - macOS の .app では `mdyomu.app/Contents/MacOS/mdyomu.json` です
 - 書式は jtypeset の決まりで、jtypeset を使うほかのツールも同じ書き方で読みます
 
+## 設定の既定を配布側で決める
+
+同じ `mdyomu.json` の `"defaults"` に、設定の既定を書けます。文書と一緒に配るときに、`.txt` を横書きで開かせたい場合などに使います。
+
+```jsonc
+{
+  "fonts": ["../fonts"],
+  // 本人が変えていない設定に使う値
+  "defaults": { "textWriting": "horizontal" }
+}
+```
+
+効く順は、起動オプション → 本人が画面で選んだ設定 → `"defaults"` → 組み込みの既定 です。「すべての設定を既定に戻す」は `"defaults"` の値に戻します。
+
+| キー | 値（最初が組み込みの既定） |
+|---|---|
+| `lang`・`theme` | `"auto"` `"ja"` `"en"`・`"light"` `"sepia"` `"dark"` |
+| `view` | `"scroll"`（連続）`"page"`（ページ） |
+| `writing`・`font`・`size`・`lineHeight` | 連続表示の本文。`"auto"` `"horizontal"` `"vertical"`・`"auto"` `"serif"` `"sans"`・0〜40（pt。0 = 文書のまま）・0〜4（0 = 文書のまま） |
+| `pageWriting`・`pageFont`・`pageSize`・`pageLineHeight` | ページ表示の本文。値は上と同じ |
+| `paper`・`margin`・`columns` | `"auto"` `"A4"` `"A5"` `"B5"` `"B6"` `"文庫"` `"新書"`・0〜50（mm。0 = 文書のまま）・0〜3（0 = 文書のまま） |
+| `header`・`folio` | 柱・ノンブル。`"auto"` `"on"` `"off"` |
+| `spread`・`spreadCover` | 見開きにする（`false`）・1 ページ目を単独にする（`true`） |
+| `textWriting`・`textFormat` | `.txt` の書字方向と記法。`"vertical"` `"horizontal"`・`"text"` `"plain"` |
+| `autoEnglish`・`verticalQuotes`・`tcyDigits`・`uprightCapitals` | `.txt` の英字と縦書きの組み方。`true`・`true`・0〜4（`2`）・0〜6（`0`） |
+| `zoom`・`sidebar`・`dpiScale` | 拡大率 0.25〜8（`1`）・左の欄を出す（`true`）・OS の拡大率に合わせる（`true`） |
+
+- `writing` と `pageWriting` は Markdown の書字方向を上書きします。`.txt` には効かず、`textWriting` だけで決まります
+- 無いキーや使えない値は飛ばして、標準エラーへ警告を出します
+- 本人の設定（`state.json`）には、既定から変えた項目だけを保存します。既定と同じ値を選んだ項目は、あとで `"defaults"` を変えるとそれに従います
+- 全部の項目を保存していた 0.2.0 までの `state.json` は、最初に読むときに、組み込みの既定と同じ値を「変えていない」とみなします
+- `--snapshot` にも効きます（本人の設定は読みません）。窓を出さない `--export-pdf` には、本人の設定も `"defaults"` も効きません
+
 ## 安全のための制限
 
 開く文書は、信頼できないもの（ダウンロードしたものなど）として扱います。

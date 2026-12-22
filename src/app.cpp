@@ -1162,7 +1162,7 @@ void App::handleCommand(const json& c) {
         }
         else if (key == "reset") {
             // すべての設定を既定に戻す（最近使ったもの・フォルダは残す）。拡大率と左の欄も戻す
-            st = Settings{};
+            st = lib_.defaults;
             if (!dpiLocked()) opt_.dpiScale = st.dpiScale;
             v_.zoom = st.zoom;
             sidebar_ = st.sidebar;
@@ -1625,6 +1625,7 @@ int App::run() {
     v_.reflow = opt_.reflow;
     init(snapshot);
     updateSize();
+    lib_.defaults = lib_.settings = opt_.defaults;
     if (!snapshot) {
         // 前回の状態（最近使ったもの・フォルダ・タブ・設定）。スナップショットでは読まない（毎回同じ絵にする）
         if (!opt_.prefDir.empty()) {
@@ -1635,13 +1636,11 @@ int App::run() {
             lib_.load(fs::u8path(pref));
             SDL_free(pref);
         }
-        if (lib_.loaded) {
-            if (opt_.zoom == 1.0f) v_.zoom = lib_.settings.zoom;   // コマンドラインの --zoom が先
-            sidebar_ = lib_.settings.sidebar;
-            if (!dpiLocked()) opt_.dpiScale = lib_.settings.dpiScale;
-            updateSize();
-        }
     }
+    if (opt_.zoom == 1.0f) v_.zoom = lib_.settings.zoom;   // コマンドラインの --zoom が先
+    sidebar_ = lib_.settings.sidebar;
+    if (!dpiLocked()) opt_.dpiScale = lib_.settings.dpiScale;
+    updateSize();
     if (!opt_.lang.empty()) lib_.settings.lang = opt_.lang;
     if (!opt_.theme.empty()) lib_.settings.theme = opt_.theme;
     if (opt_.page) lib_.settings.view = "page";
