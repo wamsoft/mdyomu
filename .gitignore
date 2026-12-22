@@ -13,3 +13,4 @@ data/licenses/
 dist/
 /dist-sniper/
 /dist-ci/
+__pycache__/
