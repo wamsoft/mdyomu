@@ -1,6 +1,6 @@
 // mdyomu のまわりの UI（上の帯・左の欄（目次 / ファイル）・下の帯）。本文はアプリ（C++）が帯の間（左の欄の右）に描く。
 // 状態はアプリが {"type":"state","value":State} で丸ごと送り、操作は Command を 1 行ずつ返す。
-import { createSignal, createEffect, Show, For } from "solid-js";
+import { createSignal, createEffect, Show, For, Index } from "solid-js";
 import { mount } from "@pocketjs/framework/solid";
 import { Text, View } from "@pocketjs/framework/solid/components";
 import { connectOverlay } from "@pocketjs/framework/overlay-host";
@@ -218,6 +218,8 @@ function SmallButton(props: { label: string; dark: boolean; onPress: () => void 
   );
 }
 
+// アプリから届く状態（s()）で作る一覧は For でなく Index で並べる。状態は届くたびに新しい配列になるので、
+// For だと行が作り直され、押している途中に届くと onPress が呼ばれない
 function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
   const s = props.s;
   const listTop = () => s().top + TAB_H;
@@ -239,18 +241,18 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
       <Show when={s().tab !== "files"}>
         <ListPane count={() => s().toc.length} top={listTop} height={tocH} width={() => s().sidebarWidth}
                   follow={() => s().current}>
-          <For each={s().toc}>
+          <Index each={s().toc}>
             {(it, i) => (
               <View
-                class={rowClass(i() === s().current, dark())}
-                style={{ paddingL: 10 + (Math.max(1, it.l) - 1) * 14 }}
+                class={rowClass(i === s().current, dark())}
+                style={{ paddingL: 10 + (Math.max(1, it().l) - 1) * 14 }}
                 focusable
-                onPress={() => props.send({ type: "toc", index: i() })}
+                onPress={() => props.send({ type: "toc", index: i })}
               >
-                <Text class={it.l <= 1 ? strong() : normal()}>{it.t}</Text>
+                <Text class={it().l <= 1 ? strong() : normal()}>{it().t}</Text>
               </View>
             )}
-          </For>
+          </Index>
         </ListPane>
       </Show>
       <Show when={s().tab === "files"}>
@@ -263,38 +265,38 @@ function Sidebar(props: { s: () => State; send: (c: Command) => void }) {
         <Show when={s().folder !== ""}>
           <ListPane count={() => s().files.length} top={filesTop} height={filesH} width={() => s().sidebarWidth}
                     follow={curFile}>
-            <For each={s().files}>
+            <Index each={s().files}>
               {(f, i) => (
                 <View
-                  class={rowClass(!!f.cur, dark())}
-                  style={{ paddingL: 8 + f.d * 14 }}
+                  class={rowClass(!!f().cur, dark())}
+                  style={{ paddingL: 8 + f().d * 14 }}
                   focusable
-                  onPress={() => props.send({ type: "file", index: i() })}
+                  onPress={() => props.send({ type: "file", index: i })}
                 >
-                  <Text class={f.dir ? strong() : normal()}>
-                    {f.dir ? (f.open ? "▾ " : "▸ ") + f.n : f.n}
+                  <Text class={f().dir ? strong() : normal()}>
+                    {f().dir ? (f().open ? "▾ " : "▸ ") + f().n : f().n}
                   </Text>
                 </View>
               )}
-            </For>
+            </Index>
           </ListPane>
         </Show>
         <Show when={s().folder === ""}>
           <ListPane count={() => s().recent.length * 2} top={filesTop} height={filesH} width={() => s().sidebarWidth}>
-            <For each={s().recent}>
+            <Index each={s().recent}>
               {(r, i) => (
                 <View
                   class={dark()
                     ? "h-[52] shrink-0 flex-col justify-center px-2 overflow-hidden focus:bg-slate-700 active:bg-sky-900"
                     : "h-[52] shrink-0 flex-col justify-center px-2 overflow-hidden focus:bg-slate-200 active:bg-sky-200"}
                   focusable
-                  onPress={() => props.send({ type: "recent", index: i() })}
+                  onPress={() => props.send({ type: "recent", index: i })}
                 >
-                  <Text class={dark() ? "text-sm text-slate-100" : "text-sm text-slate-900"}>{r.n}</Text>
-                  <Text class="text-xs text-slate-500">{r.p}</Text>
+                  <Text class={dark() ? "text-sm text-slate-100" : "text-sm text-slate-900"}>{r().n}</Text>
+                  <Text class="text-xs text-slate-500">{r().p}</Text>
                 </View>
               )}
-            </For>
+            </Index>
           </ListPane>
         </Show>
       </Show>
@@ -714,21 +716,21 @@ function FindBox(props: { s: () => State; send: (c: Command) => void }) {
       <Show when={listH() > 0}>
         <ListPane count={() => f().items.length} top={listTop} height={() => rows() * FIND_ROW_H} itemH={FIND_ROW_H}
                   width={() => s().width} follow={() => f().current} left={() => s().width - FIND_MARGIN - w()}>
-          <For each={f().items}>
+          <Index each={f().items}>
             {(it, i) => (
               <View
-                class={i() === f().current
+                class={i === f().current
                   ? "h-[44] shrink-0 flex-row items-center px-3 overflow-hidden bg-sky-800 focus:bg-sky-700"
                   : "h-[44] shrink-0 flex-row items-center px-3 overflow-hidden focus:bg-slate-600 active:bg-sky-800"}
                 focusable
-                onPress={() => props.send({ type: "findHit", index: i() })}
+                onPress={() => props.send({ type: "findHit", index: i })}
               >
-                <Text class="text-sm text-slate-300">{it.pre}</Text>
-                <Text class="text-sm text-yellow-300 font-bold">{it.hit}</Text>
-                <Text class="text-sm text-slate-300">{it.post}</Text>
+                <Text class="text-sm text-slate-300">{it().pre}</Text>
+                <Text class="text-sm text-yellow-300 font-bold">{it().hit}</Text>
+                <Text class="text-sm text-slate-300">{it().post}</Text>
               </View>
             )}
-          </For>
+          </Index>
         </ListPane>
       </Show>
     </View>
@@ -758,7 +760,7 @@ function BarItem(props: { it: BarEntry; wide?: boolean }) {
         ? "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-sky-600 focus:bg-sky-500 active:bg-sky-700"
         : "h-[28] px-3 shrink-0 rounded-md items-center justify-center bg-slate-700 focus:bg-slate-600 active:bg-sky-700";
   return (
-    <View class={cls()} focusable onPress={props.it.onPress}>
+    <View class={cls()} focusable onPress={() => props.it.onPress()}>
       <Text class="text-sm text-white">{props.it.label}</Text>
     </View>
   );
@@ -832,7 +834,7 @@ function App() {
       <View class="flex-row items-center gap-2 px-2 bg-slate-800" style={{ height: s().top }}>
         <Button label="☰" onPress={() => send({ type: "sidebar" })} />
         <Button label={tr("開く", "Open")} onPress={() => send({ type: "open" })} />
-        <For each={bar().left}>{(it) => <BarItem it={it} />}</For>
+        <Index each={bar().left}>{(it) => <BarItem it={it()} />}</Index>
         <View class="flex-1 min-w-0 items-center justify-center overflow-hidden">
           <Text class="text-base text-white font-bold">{s().title}</Text>
         </View>
@@ -843,7 +845,7 @@ function App() {
           <Text class="text-sm text-slate-200">{s().zoom}%</Text>
         </View>
         <Button label="＋" onPress={() => send({ type: "zoom", step: 1 })} />
-        <For each={bar().right}>{(it) => <BarItem it={it} />}</For>
+        <Index each={bar().right}>{(it) => <BarItem it={it()} />}</Index>
         <Show when={bar().menu.length > 0}>
           <BarItem it={{ key: "more", label: "⋯", active: menuOpen(), onPress: () => setMenuOpen(!menuOpen()) }} />
         </Show>
@@ -872,9 +874,9 @@ function App() {
       <Show when={menuOpen() && bar().menu.length > 0}>
         <View class="absolute flex-col gap-1 p-2 rounded-lg bg-slate-700"
               style={{ insetL: s().width - MENU_MARGIN - MENU_W, insetT: s().top + MENU_MARGIN, width: MENU_W }}>
-          <For each={bar().menu}>
-            {(it) => <BarItem it={{ ...it, onPress: () => { setMenuOpen(false); it.onPress(); } }} wide />}
-          </For>
+          <Index each={bar().menu}>
+            {(it) => <BarItem it={{ ...it(), onPress: () => { setMenuOpen(false); it().onPress(); } }} wide />}
+          </Index>
         </View>
       </Show>
       <Show when={s().find.open}>
