@@ -20,8 +20,9 @@ GitHub の Releases から、OS に合った配布物を取ってください。
 | Linux（x64） | `mdyomu-<版>-linux-x64.tar.gz` | `mdyomu_<版>_amd64.deb` |
 
 - **Windows**: 配置版は zip を展開して `mdyomu.exe` を起動します。インストーラ版は、ユーザーごと（管理者なら全員にも）に入ります。
-  .md の「プログラムから開く」にも加えられます（既定のアプリは変えません）。実行ファイルには署名がまだ無いので、
-  初回は SmartScreen の「詳細情報」→「実行」が要ります
+  .md の「プログラムから開く」にも加えられます（既定のアプリは変えません）。0.2.0 より後の版には
+  `WAMSOFT LTD. PARTNERSHIP` の署名が付きます（0.2.0 までは署名がありません）。署名があっても、出たばかりの版では
+  SmartScreen が確認を出すことがあります。そのときは発行元を確かめて「詳細情報」→「実行」で起動してください
 - **macOS**: `mdyomu.app` を「アプリケーション」に置きます（.dmg なら開いて落とします）。公証はまだしていないので、
   初回は右クリック →「開く」で起動してください
 - **Linux**: 配置版は tar.gz を展開して `mdyomu` を起動します。.deb は `sudo apt install ./mdyomu_<版>_amd64.deb` で入ります
@@ -287,7 +288,9 @@ macOS は .dmg、Linux は .deb）。
 - 配置版（Windows / Linux）は `portable.txt` を同梱し、設定を同じフォルダの `settings/` に置きます
 - リリースは GitHub Actions の `release`（タグ `v*` を push すると Release の下書きに付く）。開発中は CI を使わず、
   区切りで各 OS の実機で確かめます
-- macOS 版は ad-hoc 署名だけで公証していません。Windows も署名していません
+- Windows 版は、リリースの処理の中で Azure Artifact Signing の署名を付けます（承認が要ります。手元の `make package` では
+  付きません）。準備と運用は [docs/release-signing.md](docs/release-signing.md)
+- macOS 版は ad-hoc 署名だけで公証していません
 - アイコンは `packaging/icon/mdyomu.svg`。直したら `python tools/make_icons.py`（Inkscape と Pillow が要る）で ico / icns / png を作り直してコミットします
 - README のスクリーンショット（`docs/images/`）は、配置版を展開した `mdyomu --snapshot` で撮っています（手元の設定が写らないように）
 
