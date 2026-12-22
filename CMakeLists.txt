@@ -108,8 +108,9 @@ mdyomu_add_source(typeset "${TYPESET_DIR}" https://github.com/wamsoft/jtypeset.g
 if(EXISTS "${POCKETJS_DIR}/tools/pocket.ts")
     mdyomu_check_pin(pocketjs "${POCKETJS_DIR}" "${MDYOMU_POCKETJS_REV}")   # UI のコンパイラと SDK の元
 endif()
-include(cmake/pocket_sdk.cmake)
-set(KZPOCKET_SDK_DIR "${MDYOMU_POCKET_SDK_RESOLVED}" CACHE PATH "" FORCE)
+# PocketJS の C SDK は kzpocket が用意する（渡したもの → ビルドフォルダの pocket-sdk → PocketJS のソースから作る）
+set(KZPOCKET_SDK_DIR "${MDYOMU_POCKET_SDK_DIR}" CACHE PATH "" FORCE)
+set(KZPOCKET_POCKETJS_REV "${MDYOMU_POCKETJS_REV}")
 mdyomu_add_source(kzpocket "${KZPOCKET_DIR}" https://github.com/wamsoft/kzpocket.git ${MDYOMU_KZPOCKET_REV})
 if(NOT TARGET kzpocket_glyphware)
     message(FATAL_ERROR "kzpocket_glyphware was not built (glyphware target missing)")
