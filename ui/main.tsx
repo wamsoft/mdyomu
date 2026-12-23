@@ -503,7 +503,7 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
     <View class="absolute left-0 top-0" style={{ width: s().width, height: s().height }}>
       {/* 外を押すと閉じる */}
       <View class="absolute left-0 top-0 bg-slate-900" style={{ width: s().width, height: s().height, opacity: 0.35 }}
-            onPress={close} />
+            focusable onPress={close} />
       <View
         class="absolute flex-col rounded-lg bg-white overflow-hidden"
         style={{
