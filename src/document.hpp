@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include <kzpocket/sdl/TableView.h>
+
 #include "md_convert.hpp"
 #include "typeset/view/document_view.hpp"
 
@@ -40,6 +42,7 @@ struct LoadOptions {
     // プレーンテキスト（.txt）だけに効く設定
     std::string textFormat = "text";        ///< text（ルビ・傍点などの記法を読む）/ plain（そのまま）
     std::string textWriting = "vertical";   ///< vertical / horizontal
+    bool tableHeader = true;    ///< .csv / .tsv の 1 行目を見出しにする（文書ごと）
     std::string textEncoding = "auto";      ///< auto / utf-8 / shift_jis / utf-16le / utf-16be（文書ごとに選び直す）
 };
 
@@ -50,6 +53,7 @@ constexpr float kPageGap = 16.0f;   ///< ページ表示のページの間（pt�
 
 struct Document {
     std::string path;                                  ///< 絶対パス（UTF-8）
+    std::shared_ptr<const kzpocket::sdl::TableData> table;   ///< 表（.csv / .tsv）。このとき view は空で、組版はしない
     std::shared_ptr<typeset::md::Converter> conv;      ///< 組み直しに使う（Flow とシェイピングのキャッシュを持つ）
     typeset::page::PageMaster baseMaster;              ///< 設定の判型（幅を置き換える前）
     std::shared_ptr<const ViewDoc> view;
@@ -62,7 +66,7 @@ struct Document {
     bool paged = false;                                ///< ページ単位で組んだ（ブロック 1 つ = 1 ページ）
     int pageCount = 0;
     bool text = false;                                 ///< プレーンテキスト（.txt）
-    std::string encoding;                              ///< .txt の文字コード（判定したもの、または選んだもの）
+    std::string encoding;                              ///< .txt・表の文字コード（判定したもの、または選んだもの）
     bool spread = false;                               ///< 見開きで並べた（縦組みなら右から左へ）
     std::vector<int> rowFirstPage;                     ///< ブロック（段）ごとの最初のページ（0 始まり）                              ///< 見えている所だけ組み直した途中の文書（ほかは推定の高さの空箱）
     size_t items = 0;
@@ -71,6 +75,7 @@ struct Document {
     double layoutMs = 0.0;
     double indexMs = 0.0;
 
+    bool opened() const { return view || table; }
     std::string fileName() const;
 };
 

@@ -93,7 +93,12 @@ bool isMarkdownFile(const fs::path& p) {
 
 bool isTextFile(const fs::path& p) { return lower(pathString(p.extension())) == ".txt"; }
 
-bool isDocumentFile(const fs::path& p) { return isMarkdownFile(p) || isTextFile(p); }
+bool isTableFile(const fs::path& p) {
+    const std::string ext = lower(pathString(p.extension()));
+    return ext == ".csv" || ext == ".tsv";
+}
+
+bool isDocumentFile(const fs::path& p) { return isMarkdownFile(p) || isTextFile(p) || isTableFile(p); }
 
 bool isIndexFile(const fs::path& p) {
     const std::string ext = lower(pathString(p.extension()));
@@ -488,7 +493,7 @@ struct Library::IndexReader {
         if (!resolve(at, s, p)) return;
         std::error_code ec;
         if (!fs::is_regular_file(p, ec)) return warn(at, "ファイルがありません: " + s);
-        if (!isDocumentFile(p)) return warn(at, "Markdown かテキストではありません: " + s);
+        if (!isDocumentFile(p)) return warn(at, "Markdown・テキスト・CSV ではありません: " + s);
         if (b.entries == 0) {
             b.truncated = true;
             return;
@@ -716,12 +721,16 @@ fs::path Library::firstDocument() const {
         }
         std::sort(files.begin(), files.end(),
                   [](const fs::path& a, const fs::path& b) { return lower(pathString(a.filename())) < lower(pathString(b.filename())); });
-        return files.empty() ? fs::path() : files.front();
+        const auto doc = std::find_if(files.begin(), files.end(), [](const fs::path& f) { return !isTableFile(f); });   // 表は後回し
+        return doc != files.end() ? *doc : files.empty() ? fs::path() : files.front();
     }
     for (const char* want : {"readme.md", "index.md"}) {
         for (const FileEntry& e : entries_) {
             if (!e.dir && e.depth == 0 && lower(e.name) == want) return e.path;
         }
+    }
+    for (const FileEntry& e : entries_) {
+        if (!e.dir && !isTableFile(e.path)) return e.path;   // 表は後回し
     }
     for (const FileEntry& e : entries_) {
         if (!e.dir) return e.path;

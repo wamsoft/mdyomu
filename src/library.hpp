@@ -170,7 +170,9 @@ private:
 bool isMarkdownFile(const std::filesystem::path& p);
 /// プレーンテキスト（.txt。ルビ・傍点・青空文庫の注記を読む）
 bool isTextFile(const std::filesystem::path& p);
-/// 一覧に出す文書（Markdown とテキスト）
+/// 表として開くファイルか（.csv / .tsv）
+bool isTableFile(const std::filesystem::path& p);
+/// 一覧に出す文書（Markdown とテキストと表）
 bool isDocumentFile(const std::filesystem::path& p);
 /// インデックスとして開くファイルか（.json / .jsonc）
 bool isIndexFile(const std::filesystem::path& p);

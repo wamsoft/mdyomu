@@ -35,6 +35,9 @@ public:
     /// ホイール（ポイント。y が正で内容の終わり側へ）
     void addScroll(float dx, float dy);
 
+    /// UI の文字の幅（論理 px。既定は text-sm）
+    float textWidth(const std::string& utf8, uint32_t slot = 1) const;
+
     /// 1 フレーム進める（1/60 秒）
     bool tick();
     /// 今の描画先へ scale 倍（窓の画素密度）で描く

@@ -137,7 +137,7 @@ if(WIN32)
 endif()
 target_include_directories(mdyomu PRIVATE src host/export)
 target_compile_definitions(mdyomu PRIVATE MDYOMU_VERSION="${PROJECT_VERSION}")
-target_link_libraries(mdyomu PRIVATE typeset_md kzpocket_glyphware SDL3::SDL3 nlohmann_json::nlohmann_json)
+target_link_libraries(mdyomu PRIVATE typeset_md kzpocket_sdl kzpocket_glyphware SDL3::SDL3 nlohmann_json::nlohmann_json)
 if(MSVC)
     target_compile_options(mdyomu PRIVATE /W3 /permissive-)
     target_link_options(mdyomu PRIVATE /STACK:8388608)   # UI の入れ子が深いと JS がスタックを多く使う。既定の 1 MB を macOS / Linux と同じ 8 MB に
