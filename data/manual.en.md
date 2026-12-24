@@ -5,7 +5,7 @@ Open this page with F1 or "Help" in the top bar; press it again or Esc to go bac
 
 ## Opening
 
-- Choose a file with "Open" in the top bar or Ctrl+O, or drop a file on the window. Markdown (.md etc.) and text (.txt) files are read
+- Choose a file with "Open" in the top bar or Ctrl+O, or drop a file on the window. Markdown (.md etc.), text (.txt) and table (.csv / .tsv) files are read
 - Open a folder (Ctrl+Shift+O, "Open folder" in the side panel, or drop a folder) to list its documents under "Files"
 - Open an index (a JSON file that lists documents) to show them under "Files" in the order, groups and titles it gives (see the README for the format)
 - A file that changes on disk is read again automatically. F5 / Ctrl+R also reload
@@ -34,6 +34,14 @@ Open this page with F1 or "Help" in the top bar; press it again or Esc to go bac
   "Plain" shows the text as it is
 - Vertical by default; "Horizontal" / "Vertical" in the top bar switches
 - The encoding is detected and shown by the title. If it is wrong, choose it on the "Text" tab of the settings
+
+## Tables (.csv / .tsv)
+
+- The first row is the header. If it is data, press "Row 1: header" at the top right of the table to switch
+- Type in the box above the table (Ctrl+F) to keep only the rows that contain the text. Esc shows all rows again
+- Click a row to select it and Shift+click to extend. Ctrl+C copies tab-separated text for spreadsheets
+- If the text is garbled, choose the encoding on the "Text" tab of the settings
+- Tables cannot be exported to PDF
 
 ## Exporting PDF
 

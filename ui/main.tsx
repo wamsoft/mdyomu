@@ -6,6 +6,8 @@ import { Text, View } from "@pocketjs/framework/solid/components";
 import { connectOverlay } from "@pocketjs/framework/overlay-host";
 import { focusNode, getFocused, pointer, hitFocusable, onScroll } from "@pocketjs/framework/input";
 import { onFrame } from "@pocketjs/framework/lifecycle";
+import { type TableCommand, type TableState, type TableTheme, TableView } from "@kzpocket/ui/table-view";
+import { type FieldCommand, type FieldState, TextField } from "@kzpocket/ui/text-field";
 
 type TocItem = { t: string; l: number };   // 見出し（番号込み）とレベル
 type FileItem = { n: string; d: number; dir?: boolean; open?: boolean; cur?: boolean };   // 名前・深さ・フォルダか・開いているか・今の文書か
@@ -50,13 +52,16 @@ type State = {
   spread: boolean;       // 見開きの設定
   spreadActive: boolean; // 見開きで並べている（縦置きの判型のときだけ）
   text: boolean;         // プレーンテキスト（.txt）を開いている
-  encoding: string;      // .txt の文字コード（判定したもの）
-  textEncoding: string;  // .txt の文字コードの選択（auto = 判定）
+  encoding: string;      // .txt・表の文字コード（判定したもの）
+  textEncoding: string;  // .txt・表の文字コードの選択（auto = 判定）
+  field: FieldState;     // 入力中の文字の欄（無ければ null）
+  table: TableState;     // 表（.csv / .tsv を開いているとき。無ければ null）
+  tableHeader: boolean;  // 1 行目を見出しにしている
 };
 
 type FindItem = { pre: string; hit: string; post: string };   // 当たりと前後の文字
 type Find = {
-  open: boolean; query: string; preedit: string; count: number; current: number;
+  open: boolean; query: string; count: number; current: number;
   list: boolean; items: FindItem[]; ignoreCase: boolean;
 };
 
@@ -96,6 +101,10 @@ type Command =
   | { type: "findHit"; index: number }
   | { type: "findList" }
   | { type: "findCase" }
+  | FieldCommand
+  | TableCommand
+  | { type: "tableClear" }
+  | { type: "tableHeader" }
   | { type: "set"; key: string; value: string | number | boolean };
 
 const initial: State = {
@@ -109,9 +118,9 @@ const initial: State = {
               margin: 0, columns: 0, header: "auto", folio: "auto",
               textFormat: "text", textWriting: "vertical",
               autoEnglish: true, verticalQuotes: true, tcyDigits: 2, uprightCapitals: 0, dpiScale: true },
-  find: { open: false, query: "", preedit: "", count: 0, current: -1, list: false, items: [], ignoreCase: true },
+  find: { open: false, query: "", count: 0, current: -1, list: false, items: [], ignoreCase: true },
   paged: false, page: 0, pages: 0, pageLast: 0, spread: false, spreadActive: false,
-  text: false, encoding: "", textEncoding: "auto",
+  text: false, encoding: "", textEncoding: "auto", field: null, table: null, tableHeader: true,
 };
 
 // UI の言語（アプリが決めた lang に従う）
@@ -606,7 +615,7 @@ function SettingsDialog(props: { s: () => State; send: (c: Command) => void }) {
                    note={tr("記法で言語を指定した部分はその言語で組みます", "Text marked with a language uses that language")}>
                 <Choice options={yesNo()} value={st().autoEnglish} onPick={set("autoEnglish")} />
               </Row>
-              <Show when={s().text}>
+              <Show when={s().text || s().table}>
                 <Row label={tr("この文書の文字コード", "Encoding of this file") + (s().encoding ? ` — ${s().encoding}` : "")} stack>
                   <Choice options={[{ label: tr("自動", "Auto"), value: "auto" }, { label: "UTF-8", value: "utf-8" },
                                     { label: "Shift_JIS", value: "shift_jis" }, { label: "UTF-16 LE", value: "utf-16le" },
@@ -694,16 +703,7 @@ function FindBox(props: { s: () => State; send: (c: Command) => void }) {
       style={{ width: w(), height: FIND_H + listH(), insetL: s().width - FIND_MARGIN - w(), insetT: s().top + FIND_MARGIN }}
     >
       <View class="h-[40] shrink-0 flex-row items-center gap-1 px-2">
-        {/* 入力欄（文字・変換中の文字・カーソルはアプリが送る） */}
-        <View class="flex-1 min-w-0 h-[28] flex-row items-center px-2 rounded-md bg-white overflow-hidden"
-              focusable onPress={() => props.send({ type: "find", open: true })}>
-          <Show when={f().query === "" && f().preedit === ""}>
-            <Text class="text-sm text-slate-400">{tr("検索", "Find")}</Text>
-          </Show>
-          <Text class="text-sm text-slate-900">{f().query}</Text>
-          <Text class="text-sm text-sky-700 font-bold">{f().preedit}</Text>
-          <Text class="text-sm text-sky-600">▏</Text>
-        </View>
+        <TextField name="find" value={f().query} field={s().field} send={props.send} placeholder={tr("検索", "Find")} />
         <View class="w-[56] shrink-0 items-center justify-center">
           <Text class="text-xs text-slate-200">{count()}</Text>
         </View>
@@ -733,6 +733,37 @@ function FindBox(props: { s: () => State; send: (c: Command) => void }) {
           </Index>
         </ListPane>
       </Show>
+    </View>
+  );
+}
+
+// 表の上の帯の高さ（アプリの kTableBar と同じ）
+const TABLE_BAR = 40;
+
+/** 表（.csv / .tsv）: 絞り込みの帯と、その下の表 */
+function TablePane(props: { s: () => State; send: (c: Command) => void }) {
+  const s = props.s;
+  const t = () => s().table!;
+  const dark = () => s().theme === "dark";
+  const weak = () => (dark() ? "text-xs text-slate-300" : "text-xs text-slate-600");
+  const rows = (n: string) => tr(n + " 行", n + " rows");
+  return (
+    <View class="flex-1 flex-col overflow-hidden">
+      <View class={dark() ? "shrink-0 flex-row items-center gap-2 px-3 bg-slate-800" : s().theme === "sepia"
+                   ? "shrink-0 flex-row items-center gap-2 px-3 bg-[#f0e6cf]" : "shrink-0 flex-row items-center gap-2 px-3 bg-slate-100"}
+            style={{ height: TABLE_BAR }}>
+        <TextField name="filter" value={t().filter} field={s().field} send={props.send} width={Math.max(120, Math.min(240, t().w - 260))}
+                   placeholder={tr("絞り込み", "Filter")} />
+        <Show when={t().filter !== ""}>
+          <SmallButton label={tr("消す", "Clear")} dark={dark()} onPress={() => props.send({ type: "tableClear" })} />
+        </Show>
+        <Text class={weak()}>{rows(t().filter !== "" ? t().shown + " / " + t().total : String(t().total))}</Text>
+        <View class="flex-1" />
+        <SmallButton label={s().tableHeader ? tr("1 行目: 見出し", "Row 1: header") : tr("1 行目: 中身", "Row 1: data")} dark={dark()}
+                     onPress={() => props.send({ type: "tableHeader" })} />
+      </View>
+      <TableView table={s().table} send={props.send} theme={s().theme as TableTheme} select
+                 empty={tr("中身がありません", "No rows")} noMatch={tr("当てはまる行がありません", "No matching rows")} />
     </View>
   );
 }
@@ -782,20 +813,21 @@ function App() {
     const all: (BarEntry & { side: "left" | "right"; prio: number })[] = [];
     all.push({ side: "left", prio: 6, key: "reload", label: tr("読み直す", "Reload"), onPress: () => send({ type: "reload" }) });
     // PDF は kakupad と同じく左に置き、左の欄でページの設定を見ながら書き出す
-    all.push({ side: "left", prio: 1, key: "pdf", label: "PDF", active: v.pdfOpen, onPress: () => send({ type: "pdf", open: !v.pdfOpen }) });
+    if (!v.table) all.push({ side: "left", prio: 1, key: "pdf", label: "PDF", active: v.pdfOpen, onPress: () => send({ type: "pdf", open: !v.pdfOpen }) });
     if (v.canBack) all.push({ side: "left", prio: 1, key: "back", label: tr("← 戻る", "← Back"), onPress: () => send({ type: "back" }) });
     if (v.canForward) all.push({ side: "left", prio: 2, key: "forward", label: tr("進む →", "Forward →"), onPress: () => send({ type: "forward" }) });
     const textVertical = v.text && v.settings.textWriting === "vertical";
-    if (!v.pdfOpen) all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
+    if (!v.pdfOpen && !v.table) all.push({ side: "right", prio: 4, key: "view", label: v.paged ? tr("連続", "Scroll") : tr("ページ", "Pages"), onPress: () => send({ type: "view" }) });
     if (v.text) {
       all.push({ side: "right", prio: 8, key: "textWriting", label: textVertical ? tr("横書き", "Horizontal") : tr("縦書き", "Vertical"),
                  onPress: () => send({ type: "set", key: "textWriting", value: textVertical ? "horizontal" : "vertical" }) });
       all.push({ side: "right", prio: 9, key: "textFormat", label: tr("プレーン", "Plain"), active: v.settings.textFormat === "plain",
                  onPress: () => send({ type: "set", key: "textFormat", value: v.settings.textFormat === "plain" ? "text" : "plain" }) });
     }
-    if (v.paged) all.push({ side: "right", prio: 5, key: "spread", label: tr("見開き", "Spread"), active: v.spread, onPress: () => send({ type: "spread" }) });
+    if (v.table) { /* 表には、ページもリフローも無い */ }
+    else if (v.paged) all.push({ side: "right", prio: 5, key: "spread", label: tr("見開き", "Spread"), active: v.spread, onPress: () => send({ type: "spread" }) });
     else all.push({ side: "right", prio: 5, key: "reflow", label: tr("リフロー", "Reflow"), active: v.reflow, onPress: () => send({ type: "reflow" }) });
-    all.push({ side: "right", prio: 3, key: "find", label: tr("検索", "Find"), onPress: () => send({ type: "find", open: !v.find.open, clear: false }) });
+    all.push({ side: "right", prio: 3, key: "find", label: v.table ? tr("絞り込み", "Filter") : tr("検索", "Find"), onPress: () => send({ type: "find", open: !v.find.open, clear: false }) });
     all.push({ side: "right", prio: 0, key: "settings", label: tr("設定", "Settings"), onPress: () => send({ type: "settings" }) });
     all.push({ side: "right", prio: 2, key: "help", label: tr("ヘルプ", "Help"), active: v.helpOpen, onPress: () => send({ type: "help", open: !v.helpOpen }) });
     // 必ず置くもの（☰・開く・拡大の 3 つ）と題名の最小幅を除いた残りに、優先度の順で入れる
@@ -838,6 +870,7 @@ function App() {
         <View class="flex-1 min-w-0 items-center justify-center overflow-hidden">
           <Text class="text-base text-white font-bold">{s().title}</Text>
         </View>
+        <Show when={!s().table}>
         <Button label="−" onPress={() => send({ type: "zoom", step: -1 })} />
         {/* 拡大率（押すと 100% に戻す） */}
         <View class="w-[56] h-[28] shrink-0 rounded-md items-center justify-center focus:bg-slate-700 active:bg-sky-700"
@@ -845,6 +878,7 @@ function App() {
           <Text class="text-sm text-slate-200">{s().zoom}%</Text>
         </View>
         <Button label="＋" onPress={() => send({ type: "zoom", step: 1 })} />
+        </Show>
         <Index each={bar().right}>{(it) => <BarItem it={it()} />}</Index>
         <Show when={bar().menu.length > 0}>
           <BarItem it={{ key: "more", label: "⋯", active: menuOpen(), onPress: () => setMenuOpen(!menuOpen()) }} />
@@ -858,14 +892,16 @@ function App() {
         <Show when={!s().pdfOpen && s().sidebar}>
           <Sidebar s={s} send={send} />
         </Show>
-        <View class="flex-1" />
+        <Show when={s().table} fallback={<View class="flex-1" />}>
+          <TablePane s={s} send={send} />
+        </Show>
       </View>
       {/* 下の帯 */}
       <View class={s().theme === "dark" ? "flex-row items-center gap-3 px-3 bg-slate-800" : "flex-row items-center gap-3 px-3 bg-slate-200"}
             style={{ height: s().bottom }}>
-        <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>{s().progress}%</Text>
+        <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>{s().table ? Math.round(s().table!.progress) : s().progress}%</Text>
         <Text class={s().theme === "dark" ? "text-xs text-slate-300" : "text-xs text-slate-700"}>
-          {s().paged ? tr("ページ ", "Page ") + s().page + (s().pageLast > s().page ? "–" + s().pageLast : "") + " / " + s().pages
+          {s().table ? tr("表", "Table") : s().paged ? tr("ページ ", "Page ") + s().page + (s().pageLast > s().page ? "–" + s().pageLast : "") + " / " + s().pages
                      : s().reflow ? tr("リフロー", "Reflow") : tr("固定幅", "Fixed width")}
         </Text>
         <View class="flex-1" />

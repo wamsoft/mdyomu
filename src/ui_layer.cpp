@@ -3,6 +3,7 @@
 #include <kzpocket/GlyphwareTextSource.h>
 #include <kzpocket/PocketGpu.h>
 #include <kzpocket/PocketView.h>
+#include <limits>
 
 #include <stdexcept>
 
@@ -64,6 +65,13 @@ bool UiLayer::setState(const nlohmann::json& value) {
 void UiLayer::setPointer(float x, float y, bool down) { view_->SetPointer(x, y, down); }
 
 void UiLayer::addScroll(float dx, float dy) { view_->AddScroll(dx, dy); }
+
+float UiLayer::textWidth(const std::string& utf8, uint32_t slot) const {
+    if (utf8.empty()) return 0.0f;
+    float w = 0.0f, h = 0.0f;
+    text_->Measure(utf8, slot, 0.0f, std::numeric_limits<float>::quiet_NaN(), w, h);
+    return w;
+}
 
 bool UiLayer::tick() { return view_->Tick(); }
 

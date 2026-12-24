@@ -12,6 +12,8 @@
 #include <SDL3/SDL.h>
 #include <nlohmann/json.hpp>
 
+#include <kzpocket/sdl/TextFieldInput.h>
+
 #include "library.hpp"
 #include "marks.hpp"
 #include "tiles.hpp"
@@ -33,6 +35,7 @@ constexpr float kTopBar = 40.0f;       // 上の帯の高さ（ポイント。UI
 constexpr float kBottomBar = 26.0f;    // 下の帯の高さ
 constexpr float kSidebar = 260.0f;     // 目次の幅（出しているとき）
 constexpr float kPdfPanel = 360.0f;    // PDF の欄の幅（UI の PDF_PANEL_W と同じ）
+constexpr float kTableBar = 40.0f;     // 表の上の、絞り込みの帯の高さ（UI の TABLE_BAR と同じ）
 constexpr double kSettleMs = 250.0;    // 窓の幅が変わらなくなってから全文を組むまで
 constexpr double kAnimateMs = 1000.0;  // 入力や状態が変わったあと UI を動かし続ける時間（transition の分）
 constexpr double kPollMs = 1000.0;     // 開いている文書の更新を見る間隔
@@ -127,7 +130,11 @@ private:
     void runSearch(bool keepCurrent);
     void stepSearch(bool back);
     void copySelection();
-    void openFind();                               // 検索欄を出して文字を受ける
+    void openFind();                               // 検索欄を出して文字を受ける（表なら絞り込みの欄へ）
+    bool fieldEvent(const SDL_Event& e);           // 文字の欄（検索・絞り込み）が使ったら true
+    bool keepFindFocus(float x, float y) const;    // 検索欄のボタンや一覧を押したとき（続けて打てるように、欄の入力を終えない）
+    bool tableAt(float x, float y) const;          // 表の上か（UI の論理 px。絞り込みの帯は含まない）
+    void showTable(const kzpocket::sdl::TableView::Place& place = {});   // 開いた文書の表を出す（表でなければ片付ける）
     void closeFind(bool clear);
     SDL_FRect findRect() const;                    // 検索欄（と一覧）の矩形（UI の論理 px）
     json findState() const;
@@ -186,6 +193,9 @@ private:
     int docTexW_ = 0, docTexH_ = 0;
     std::unique_ptr<TileCache> tiles_;
     std::unique_ptr<UiLayer> ui_;
+    std::unique_ptr<kzpocket::sdl::TextFieldInput> field_;   // 入力中の文字の欄（"find" = 検索、"filter" = 表の絞り込み）
+    SDL_FRect findField_{};            // 検索の文字の欄の場所（UI の論理 px）
+    kzpocket::sdl::TableView table_;   // 表（.csv / .tsv を開いているとき）
     std::vector<uint32_t> buf_;
 
     int winW_ = 0, winH_ = 0;          // 窓（UI の論理 px = ピクセル / 表示の倍率）
@@ -225,15 +235,16 @@ private:
     bool helpOpen_ = false;
     bool openingHelp_ = false;
     Document savedDoc_;
+    kzpocket::sdl::TableView::Place savedPlace_;
     double savedY_ = 0.0, savedX_ = 0.0;
     std::vector<double> savedHistory_, savedForward_;
     std::string savedEncoding_;
+    bool savedTableHeader_ = true;
     int savedLayoutGen_ = 0;
     int layoutGen_ = 0;                // 設定で組み直した回数（使い方から戻るとき、読んでいた文書を組み直すか決める）
     bool pdfOpen_ = false;             // PDF の欄を出している（ページ表示で見せる）
     float pdfZoom_ = 0.0f;             // PDF の欄を出す前の拡大率
-    bool searching_ = false;           // 検索欄を出している（文字は SDL のテキスト入力で受ける。IME の変換中は preedit_）
-    std::u16string preedit_;           // IME の変換中の文字（確定すると SDL_EVENT_TEXT_INPUT で届く）
+    bool searching_ = false;           // 検索欄を出している（文字は field_ が受ける）
     bool findList_ = false;            // 検索結果の一覧を出す
     bool ignoreCase_ = true;           // 英字の大文字・小文字を区別しない
     bool dragging_ = false;            // 本文で選択している
@@ -257,6 +268,7 @@ void App::init(bool hidden) {
         if (!ren_) throw std::runtime_error(std::string("SDL_CreateSoftwareRenderer: ") + SDL_GetError());
         tiles_ = std::make_unique<TileCache>();
         ui_ = std::make_unique<UiLayer>(ren_, opt_.uiPackage, opt_.uiFonts);
+        field_ = std::make_unique<kzpocket::sdl::TextFieldInput>(nullptr, [this](const std::string& s) { return ui_->textWidth(s); });
         return;
     }
     // IME: 変換中の文字は検索欄の中に自分で出す（候補の窓は OS のまま）
@@ -294,10 +306,12 @@ void App::init(bool hidden) {
     arrow_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
     tiles_ = std::make_unique<TileCache>();
     ui_ = std::make_unique<UiLayer>(ren_, opt_.uiPackage, opt_.uiFonts);
+    field_ = std::make_unique<kzpocket::sdl::TextFieldInput>(win_, [this](const std::string& s) { return ui_->textWidth(s); });
 }
 
 void App::shutdown() {
     tiles_.reset();
+    field_.reset();
     ui_.reset();   // UI のテクスチャを renderer より先に捨てる
     if (docTex_) SDL_DestroyTexture(docTex_);
     docTex_ = nullptr;
@@ -330,7 +344,10 @@ bool App::open(const std::string& path) {
             next.pageHeightPt = v_.height / v_.scale();   // 縦組みの文書は窓の高さに
         }
         // 文字コードの選び直しは文書ごと（別の文書を開いたら判定に戻す）
-        if (!doc_.view || fs::u8path(path) != fs::u8path(doc_.path)) next.textEncoding = "auto";
+        if (!doc_.opened() || fs::u8path(path) != fs::u8path(doc_.path)) {
+            next.textEncoding = "auto";
+            next.tableHeader = true;
+        }
         if (helpOpen_ && !openingHelp_) {
             // 使い方を出しているときに別の文書を開いたら、使い方は閉じたことにする（読んでいた文書へは戻らない）
             helpOpen_ = false;
@@ -341,6 +358,7 @@ bool App::open(const std::string& path) {
         lastReflowMs_ = msSince(t0);
         doc_ = std::move(nd);
         lo_ = next;
+        showTable();
         updateHeadings();
         v_.scrollY = v_.scrollX = 0.0;
         v_.clamp(doc_);
@@ -397,7 +415,7 @@ void App::openFolder(const std::string& path) {
 }
 
 void App::refreshFiles() {
-    files_ = lib_.filesJson(doc_.view ? fs::u8path(doc_.path) : fs::path());
+    files_ = lib_.filesJson(doc_.opened() ? fs::u8path(doc_.path) : fs::path());
     // 上限で打ち切ったら末尾に印を残す（知らせは消えるので）。押しても何もしない（activate は範囲の外を無視する）
     if (lib_.truncated()) files_.push_back(json{{"n", T("…（大きいので一部だけ）", "… (partial: the folder is large)")}, {"d", 0}});
 }
@@ -405,7 +423,7 @@ void App::refreshFiles() {
 void App::poll() {
     lastPoll_ = Clock::now();
     // 開いている文書が書き換わったら読み直す（見ている行はそのまま。保存の途中で読めなければ次の機会に）
-    if (doc_.view && !dragging_) {
+    if (doc_.opened() && !dragging_) {
         const fs::file_time_type t = mtimeOf(doc_.path);
         if (t != fs::file_time_type{} && t != docMtime_) {
             docMtime_ = t;
@@ -427,7 +445,7 @@ void App::scanDone() {
     const bool changed = lib_.applyScan();
     lastScan_ = Clock::now();
     // インデックスは読み終わるまで最初の文書が決まらないので、別の文書を出していても開く（自分で何か開いたら pendingFirstDoc_ が落ちる）
-    if (pendingFirstDoc_ && (!doc_.view || !lib_.index().empty())) {
+    if (pendingFirstDoc_ && (!doc_.opened() || !lib_.index().empty())) {
         pendingFirstDoc_ = false;
         const fs::path first = lib_.firstDocument();
         if (!first.empty()) open(pathString(first));
@@ -455,7 +473,36 @@ void App::scanDone() {
     touch();
 }
 
+void App::showTable(const kzpocket::sdl::TableView::Place& place) {
+    if (field_ && (field_->Focused("filter") || (doc_.table && field_->Focused()))) field_->Blur();
+    table_.Set(doc_.table, place);
+    if (!doc_.table) return;
+    searching_ = false;
+    if (pdfOpen_) {   // 表は PDF にできないので、欄を閉じる
+        openPdf(false);
+        if (pdfZoom_ > 0.0f) v_.zoom = pdfZoom_;
+    }
+}
+
+bool App::tableAt(float x, float y) const {
+    return doc_.table && !settingsOpen_ && x >= leftWidth() && y >= kTopBar + kTableBar && y < winH_ - kBottomBar;
+}
+
 void App::relayout(const LoadOptions& next, int kind) {
+    if (doc_.table && kind == 0) {   // 表は読み直すだけ。見ていた所と絞り込みはそのまま
+        try {
+            const auto t0 = Clock::now();
+            doc_ = loadDocument(doc_.path, next);
+            lastReflowMs_ = msSince(t0);
+            docMtime_ = mtimeOf(doc_.path);
+            lo_ = next;
+            table_.Set(doc_.table, table_.CurrentPlace());
+        } catch (const std::exception& ex) {
+            logError(std::string("mdyomu: ") + ex.what());
+        }
+        touch();
+        return;
+    }
     if (!doc_.view) return;
     try {
         tiles_->idle();   // 組む間はワーカーにフォントを使わせない
@@ -662,23 +709,54 @@ SDL_FRect App::findRect() const {
 }
 
 void App::openFind() {
-    searching_ = true;
-    if (win_) {
-        // IME の候補窓を検索欄の下に出す（窓の座標 = UI の論理 px × 表示の倍率 / 画素密度）
-        const SDL_FRect f = findRect();
-        const float k = v_.density / pixelDensity_;
-        const SDL_Rect area{static_cast<int>(f.x * k), static_cast<int>(f.y * k), static_cast<int>((f.w - 150.0f) * k),
-                            static_cast<int>(kFindH * k)};
-        SDL_SetTextInputArea(win_, &area, 0);
-        SDL_StartTextInput(win_);
+    // 全部を選んだ状態で始まる（そのまま打てば置き換わる）
+    if (doc_.table) {
+        field_->Focus("filter", table_.Filter());
+    } else {
+        searching_ = true;
+        field_->Focus("find", text::utf16ToUtf8(marks_.query));
     }
     touch();
 }
 
+bool App::keepFindFocus(float x, float y) const {
+    const SDL_FPoint p{x, y};
+    const SDL_FRect r = findRect();
+    const SDL_FRect f{findField_.x - 9.0f, r.y, findField_.w + 18.0f, kFindH};
+    return searching_ && !settingsOpen_ && field_->Focused("find") && SDL_PointInRectFloat(&p, &r) && !SDL_PointInRectFloat(&p, &f);
+}
+
+bool App::fieldEvent(const SDL_Event& e) {
+    using Result = kzpocket::sdl::TextFieldInput::Result;
+    const bool find = field_->Focused("find");
+    const Result r = field_->HandleEvent(e);
+    if (r == Result::Ignored) return false;
+    touch();
+    if (r == Result::Changed) {
+        if (find) {
+            marks_.query = text::utf8ToUtf16(field_->Text());
+            runSearch(false);
+            docDirty_ = true;
+        } else {
+            table_.SetFilter(field_->Text());
+        }
+    } else if (r == Result::Submit) {
+        if (find) stepSearch((e.key.mod & SDL_KMOD_SHIFT) != 0);
+        else field_->Blur();
+    } else if (r == Result::Cancel) {
+        if (find) {
+            closeFind(true);
+        } else {
+            field_->Blur();
+            table_.SetFilter("");
+        }
+    }
+    return true;
+}
+
 void App::closeFind(bool clear) {
     searching_ = false;
-    preedit_.clear();
-    if (win_) SDL_StopTextInput(win_);
+    if (field_->Focused("find")) field_->Blur();
     if (clear) {
         marks_.query.clear();
         marks_.hits.clear();
@@ -718,7 +796,6 @@ json App::findState() const {
     }
     return json{{"open", searching_},
                 {"query", text::utf16ToUtf8(marks_.query)},
-                {"preedit", text::utf16ToUtf8(preedit_)},
                 {"count", marks_.hits.size()},
                 {"current", marks_.hits.empty() ? -1 : static_cast<int>(marks_.current)},
                 {"list", findList_},
@@ -767,6 +844,7 @@ void App::updateSize() {
         docTexH_ = v_.height;
     }
     if (doc_.view) v_.clamp(doc_);
+    table_.SetSize(static_cast<float>(winW_) - leftWidth(), static_cast<float>(winH_) - kTopBar - kTableBar - kBottomBar);
     docDirty_ = true;
     touch();
 }
@@ -882,7 +960,9 @@ void App::openHelp(bool show) {
         savedHistory_ = history_;
         savedForward_ = forward_;
         savedEncoding_ = lo_.textEncoding;
+        savedTableHeader_ = lo_.tableHeader;
         savedLayoutGen_ = layoutGen_;
+        savedPlace_ = table_.CurrentPlace();
         openingHelp_ = true;
         const bool ok = open(pathString(manual));
         openingHelp_ = false;
@@ -893,13 +973,15 @@ void App::openHelp(bool show) {
         show = false;   // 開けなければ読んでいた文書へ戻す
     }
     helpOpen_ = false;
-    if (!savedDoc_.view) return;
+    if (!savedDoc_.opened()) return;
     if (tiles_) tiles_->idle();
     doc_ = std::move(savedDoc_);
     savedDoc_ = Document{};
     lo_.textEncoding = savedEncoding_;
+    lo_.tableHeader = savedTableHeader_;
     history_ = savedHistory_;
     forward_ = savedForward_;
+    showTable(savedPlace_);
     marks_.clear();
     // 使い方を見ているあいだに設定で組み直したら、読んでいた文書も今の設定で組み直す（位置は割合で保つ）
     if (layoutGen_ != savedLayoutGen_) {
@@ -922,6 +1004,12 @@ void App::openHelp(bool show) {
 void App::openPdf(bool show) {
     if (show == pdfOpen_) return;
     if (show && helpOpen_) openHelp(false);   // 書き出すのは読んでいた文書
+    if (show && doc_.table) {
+        notice_ = T("表は PDF に書き出せません", "Tables cannot be exported to PDF");
+        noticeUntil_ = Clock::now() + std::chrono::seconds(4);
+        touch();
+        return;
+    }
     settingsOpen_ = false;
     if (show) pdfZoom_ = v_.zoom;
     pdfOpen_ = show;
@@ -931,7 +1019,7 @@ void App::openPdf(bool show) {
 }
 
 bool App::inDocArea(float x, float y) const {
-    if (settingsOpen_) return false;
+    if (settingsOpen_ || doc_.table) return false;   // 表は UI が描く
     if (searching_) {
         const SDL_FRect f = findRect();
         if (x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h) return false;
@@ -955,15 +1043,15 @@ json App::uiState() const {
     std::string status;
     if (!notice_.empty() && Clock::now() < noticeUntil_) {
         status = notice_;
-    } else if (!searching_ && !marks_.query.empty()) {
-        status = T("検索: ", "Find: ") + text::utf16ToUtf8(marks_.query) + (searching_ ? "▏" : "") + " — " +
+    } else if (!searching_ && !marks_.query.empty() && !doc_.table) {
+        status = T("検索: ", "Find: ") + text::utf16ToUtf8(marks_.query) + " — " +
                  (marks_.hits.empty() ? std::string(T("当たり無し", "No matches"))
                                       : std::to_string(marks_.current + 1) + " / " + std::to_string(marks_.hits.size()));
     } else if (!hoverHref_.empty()) {
         status = hoverHref_;
     } else if (lastReflowMs_ >= 0.0) {
         char b[128];
-        std::snprintf(b, sizeof(b), "%s %.0f ms", doc_.interim ? T("見えている所を組み直し", "Laid out visible part") : T("組版", "Layout"), lastReflowMs_);
+        std::snprintf(b, sizeof(b), "%s %.0f ms", doc_.table ? T("読み込み", "Loaded in") : doc_.interim ? T("見えている所を組み直し", "Laid out visible part") : T("組版", "Layout"), lastReflowMs_);
         status = b;
     }
     // ページ表示で見ている段のページ（見開きなら 2 つ。1 始まり）
@@ -987,7 +1075,7 @@ json App::uiState() const {
                 {"height", winH_},
                 {"top", kTopBar},
                 {"bottom", kBottomBar},
-                {"title", doc_.view ? doc_.fileName() + (doc_.text && !doc_.encoding.empty() ? "（" + doc_.encoding + "）" : std::string())
+                {"title", doc_.opened() ? doc_.fileName() + ((doc_.text || doc_.table) && !doc_.encoding.empty() ? "（" + doc_.encoding + "）" : std::string())
                                     : std::string(T("（ファイルを開いてください）", "(Open a file)"))},
                 {"zoom", static_cast<int>(std::lround(v_.zoom * 100.0f))},
                 {"reflow", v_.reflow},
@@ -1024,14 +1112,17 @@ json App::uiState() const {
                 {"settings", lib_.settings.toJson()},
                 {"text", doc_.view && doc_.text},
                 {"encoding", doc_.encoding},
-                {"textEncoding", lo_.textEncoding}};
+                {"textEncoding", lo_.textEncoding},
+                {"field", json::parse(field_->StateJson())},
+                {"table", json::parse(table_.StateJson())},
+                {"tableHeader", lo_.tableHeader}};
 }
 
 void App::handleCommand(const json& c) {
     const std::string type = c.value("type", "");
     if (debug_) SDL_Log("mdyomu: command %s", c.dump().c_str());
     if (type == "open") {
-        static const SDL_DialogFileFilter filters[] = {{"Markdown", "md;markdown;mdown;mkd;txt"}, {"Index (JSON)", "json;jsonc"}, {"All files", "*"}};
+        static const SDL_DialogFileFilter filters[] = {{"Markdown / Text / CSV", "md;markdown;mdown;mkd;txt;csv;tsv"}, {"Index (JSON)", "json;jsonc"}, {"All files", "*"}};
         SDL_ShowOpenFileDialog(&onOpenDialog, nullptr, win_, filters, 3, nullptr, false);
     } else if (type == "openFolder") {
         SDL_ShowOpenFolderDialog(&onFolderDialog, nullptr, win_,
@@ -1099,6 +1190,29 @@ void App::handleCommand(const json& c) {
     } else if (type == "find") {
         if (c.value("open", true)) openFind();
         else closeFind(c.value("clear", true));
+    } else if (type == "field") {
+        const std::string name = c.value("name", ""), event = c.value("event", "");
+        const std::vector<float> b = c.value("box", std::vector<float>());
+        if (b.size() != 4 || !(name == "find" ? searching_ : name == "filter" && doc_.table)) return;
+        const kzpocket::sdl::TextFieldInput::Box box{b[0], b[1], b[2], b[3]};
+        if (name == "find") findField_ = SDL_FRect{b[0], b[1], b[2], b[3]};
+        const float x = c.value("x", 0.0f);
+        if (event == "press") field_->Press(name, name == "find" ? text::utf16ToUtf8(marks_.query) : table_.Filter(), box, x);
+        else if (event == "drag") field_->Drag(x);
+        else field_->SetBox(name, box);
+    } else if (type == "table") {
+        // 行が押された。Shift なら前に選んだ行から広げる
+        const int i = c.value("index", -1);
+        if (i >= 0) table_.SelectRow(static_cast<size_t>(i), (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+    } else if (type == "tableClear") {
+        if (field_->Focused("filter")) field_->Blur();
+        table_.SetFilter("");
+    } else if (type == "tableHeader") {
+        if (doc_.table) {
+            LoadOptions next = lo_;
+            next.tableHeader = !next.tableHeader;
+            relayout(next, 0);
+        }
     } else if (type == "findStep") {
         stepSearch(c.value("back", false));
     } else if (type == "findHit") {
@@ -1180,7 +1294,8 @@ void App::handleCommand(const json& c) {
         st.fromJson(st.toJson());   // 範囲外・知らない値を戻す
         lib_.save();
         applySettings(doc);
-    } else if (type == "reflow") {
+        if (doc_.table && (key == "textEncoding" || key == "reset")) relayout(lo_, 0);
+    } else if (type == "reflow" && !doc_.table) {
         v_.reflow = !v_.reflow;
         if (!v_.reflow) {
             LoadOptions next = lo_;
@@ -1200,11 +1315,13 @@ void App::frame() {
     }
     // UI: 状態を送って 1 フレーム進め、届いた操作を処理する
     if (ui_->setState(uiState())) touch();
-    const bool docPointer = dragging_ || barDrag_ != 0 || (!uiPress_ && inDocArea(mouseX_, mouseY_));
+    const bool docPointer = dragging_ || table_.Dragging() || barDrag_ != 0 || (!uiPress_ && inDocArea(mouseX_, mouseY_));
     ui_->setPointer(docPointer ? -1.0f : mouseX_, docPointer ? -1.0f : mouseY_, uiPress_);
     ui_->tick();
     json cmd;
     while (ui_->receive(cmd)) handleCommand(cmd);
+    if (settingsOpen_ && field_->Focused()) field_->Blur();
+    if (field_->Update(v_.density / pixelDensity_)) touch();   // 欄の外が押された
     if (docDirty_) {
         checkReflow();
         composeDocument();
@@ -1233,6 +1350,11 @@ void App::handleEvent(const SDL_Event& e) {
         delete path;
         return;
     }
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_TEXT_INPUT || e.type == SDL_EVENT_TEXT_EDITING) {
+        if (!settingsOpen_ && fieldEvent(e)) return;
+    } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !keepFindFocus(uiX(e.button.x), uiX(e.button.y))) {
+        field_->HandleEvent(e);
+    }
     switch (e.type) {
     case SDL_EVENT_QUIT: running_ = false; break;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -1249,6 +1371,11 @@ void App::handleEvent(const SDL_Event& e) {
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
         touch();
+        if (tableAt(uiX(e.wheel.mouse_x), uiX(e.wheel.mouse_y))) {
+            const bool side = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+            table_.ScrollBy((side ? -e.wheel.y : e.wheel.x) * 100.0, side ? 0.0 : -e.wheel.y * 100.0);
+            break;
+        }
         if (!inDocArea(uiX(e.wheel.mouse_x), uiX(e.wheel.mouse_y))) {
             ui_->addScroll(-e.wheel.x * 40.0f, -e.wheel.y * 40.0f);
             break;
@@ -1278,6 +1405,7 @@ void App::handleEvent(const SDL_Event& e) {
         mouseY_ = uiX(e.button.y);
         if (debug_) SDL_Log("mdyomu: down %.1f,%.1f -> ui %.1f,%.1f", e.button.x, e.button.y, mouseX_, mouseY_);
         touch();
+        if (tableAt(mouseX_, mouseY_) && table_.PressBar(mouseX_ - leftWidth(), mouseY_ - kTopBar - kTableBar)) break;
         if (!inDocArea(mouseX_, mouseY_) || !doc_.view) {
             uiPress_ = true;
             break;
@@ -1323,6 +1451,11 @@ void App::handleEvent(const SDL_Event& e) {
         const float mx = e.motion.x * pixelDensity_, my = e.motion.y * pixelDensity_;
         if (barDrag_) {
             dragBar(barDrag_, mx, my);
+            break;
+        }
+        if (table_.Dragging()) {
+            table_.DragBar(mouseX_ - leftWidth(), mouseY_ - kTopBar - kTableBar);
+            touch();
             break;
         }
         if (const int k = (!dragging_ && !uiPress_ && inDocArea(mouseX_, mouseY_)) ? barAt(mx, my) : 0; k != barHover_) {
@@ -1372,6 +1505,10 @@ void App::handleEvent(const SDL_Event& e) {
             barDrag_ = 0;
             break;
         }
+        if (table_.Dragging()) {
+            table_.ReleaseBar();
+            break;
+        }
         if (!dragging_) break;
         dragging_ = false;
         const float ux = e.button.x * pixelDensity_, uy = e.button.y * pixelDensity_;
@@ -1384,19 +1521,6 @@ void App::handleEvent(const SDL_Event& e) {
         docDirty_ = true;
         break;
     }
-    case SDL_EVENT_TEXT_INPUT:
-        if (!searching_) break;
-        preedit_.clear();
-        marks_.query += text::utf8ToUtf16(e.text.text);
-        runSearch(false);
-        touch();
-        break;
-    case SDL_EVENT_TEXT_EDITING:
-        // IME の変換中の文字（検索欄の中に出す。確定は TEXT_INPUT で届く）
-        if (!searching_) break;
-        preedit_ = text::utf8ToUtf16(e.edit.text ? e.edit.text : "");
-        touch();
-        break;
     case SDL_EVENT_KEY_DOWN: {
         touch();
         const SDL_Keycode k = e.key.key;
@@ -1418,31 +1542,26 @@ void App::handleEvent(const SDL_Event& e) {
             settingsOpen_ = true;
             break;
         }
-        if (searching_ && !preedit_.empty()) break;   // 変換中のキーは IME のもの
-        if (searching_) {
+        if (searching_ && k == SDLK_ESCAPE) {
+            closeFind(true);
+            break;
+        }
+        if (searching_ && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) {
+            stepSearch(shift);
+            break;
+        }
+        if (doc_.table) {
+            if (table_.HandleKey(e.key)) break;
+            if (ctrl && k == SDLK_C) {
+                if (table_.HasSelection()) SDL_SetClipboardText(table_.SelectedText().c_str());
+                break;
+            }
+            if (ctrl && k == SDLK_A) {
+                table_.SelectAll();
+                break;
+            }
             if (k == SDLK_ESCAPE) {
-                closeFind(true);
-                break;
-            }
-            if (ctrl && k == SDLK_V) {   // 貼り付け（1 行目だけ）
-                if (char* clip = SDL_GetClipboardText()) {
-                    std::string t = clip;
-                    SDL_free(clip);
-                    t = t.substr(0, t.find_first_of("\r\n"));
-                    marks_.query += text::utf8ToUtf16(t);
-                    runSearch(false);
-                }
-                break;
-            }
-            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { stepSearch(shift); break; }
-            if (k == SDLK_BACKSPACE) {
-                if (!marks_.query.empty()) {
-                    marks_.query.pop_back();
-                    if (!marks_.query.empty() && marks_.query.back() >= 0xD800 && marks_.query.back() < 0xDC00) {
-                        marks_.query.pop_back();
-                    }
-                    runSearch(false);
-                }
+                table_.ClearSelection();
                 break;
             }
         }
@@ -1458,8 +1577,6 @@ void App::handleEvent(const SDL_Event& e) {
             marks_.selA = view::documentStart(doc_.view->doc);
             marks_.selB = view::documentEnd(doc_.view->doc);
             docDirty_ = true;
-        } else if (searching_) {
-            // 打った文字は SDL_EVENT_TEXT_INPUT で受ける
         } else if (k == SDLK_ESCAPE && pdfOpen_) {
             openPdf(false);
         } else if (k == SDLK_ESCAPE && helpOpen_) {
@@ -1682,7 +1799,9 @@ int App::run() {
     // スナップショットで文書が開けなければ失敗で終わる（スクリプトが終了コードで気づけるように）
     if (!opt_.input.empty() && !open(opt_.input) && snapshot) return 1;
     refreshFiles();
-    if (!opt_.find.empty()) {
+    if (!opt_.find.empty() && doc_.table) {
+        table_.SetFilter(opt_.find);
+    } else if (!opt_.find.empty()) {
         marks_.query = text::utf8ToUtf16(opt_.find);
         findList_ = opt_.findList;
         openFind();
@@ -1701,6 +1820,7 @@ int App::run() {
             v_.clamp(doc_);
             docDirty_ = true;
         }
+        if (doc_.table) table_.ScrollBy(0.0, opt_.scroll);
         // UI が状態を受けて組み上がるまで何フレームか回す
         for (int i = 0; i < 10; ++i) frame();
         if (!saveSnapshot(opt_.snapshot)) throw std::runtime_error("cannot write " + opt_.snapshot);

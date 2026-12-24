@@ -383,6 +383,15 @@ Document loadDocument(const std::string& path, const LoadOptions& loIn) {
     d.path = pathString(std::filesystem::absolute(std::filesystem::u8path(path)));
     std::string md;
     if (!md::readFileBytes(path, md)) throw std::runtime_error("cannot read " + path);
+    if (isTableFile(std::filesystem::u8path(path))) {
+        const text::DecodedText t = text::decodeText(md, text::encodingFromName(lo.textEncoding));
+        d.encoding = text::encodingName(t.encoding);
+        const std::string ext = std::filesystem::u8path(path).extension().string();
+        const bool tab = ext == ".tsv" || ext == ".TSV" || ext == ".Tsv";
+        d.table = std::make_shared<kzpocket::sdl::TableData>(
+            kzpocket::sdl::MakeTable(kzpocket::sdl::ParseDelimited(t.utf8, tab ? '\t' : ','), lo.tableHeader));
+        return d;
+    }
     const auto abs = std::filesystem::u8path(d.path);
 
     auto t0 = Clock::now();
@@ -408,6 +417,7 @@ Document loadDocument(const std::string& path, const LoadOptions& loIn) {
 }
 
 std::string exportPdf(const std::string& path, const LoadOptions& lo, const std::string& out) {
+    if (isTableFile(std::filesystem::u8path(path))) return "CSV / TSV cannot be exported to PDF: " + path;
     try {
         LoadOptions plo = optionsForPath(path, lo);
         plo.paged = true;
