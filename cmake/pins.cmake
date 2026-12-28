@@ -8,5 +8,5 @@
 #   名前                  リポジトリ                   枝                     コミット
 set(MDYOMU_PIN_TYPESET   "0928cf49abfcd0c6f8206a93f09abe7a5d0471b7")   # wamsoft/jtypeset  main
 set(MDYOMU_PIN_GLYPHWARE "21dc2afc96cc399959b3e3bf525729a40aa92e6e")   # wamsoft/glyphware master
-set(MDYOMU_PIN_KZPOCKET  "1a6c2988246fcda3ef47ea2e8d816b6225ca3b01")   # wamsoft/kzpocket  main
+set(MDYOMU_PIN_KZPOCKET  "8cc5a5647460f6778677f2ccf61e94ec1872c049")   # wamsoft/kzpocket  main
 set(MDYOMU_PIN_POCKETJS  "2b0c29d6f3481d48b8a2f010b870041d00f2b54c")   # wamsoft/pocketjs  krkrz-text-provider
